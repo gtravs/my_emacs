@@ -29,7 +29,9 @@
 			   no-littering orderless org-plus-contrib
 			   prettier-js projectile-ripgrep pytest
 			   python-black python-mode pyvenv realgud
-			   rjsx-mode rust-mode tree-sitter-langs
+			   rjsx-mode rust-mode
+			   tomorrow-night-deepblue-theme
+			   tomorrow-night-theme tree-sitter-langs
 			   treemacs-evil treemacs-projectile
 			   typescript-mode vertico vterm vue-mode
 			   yasnippet-snippets)))

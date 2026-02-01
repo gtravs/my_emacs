@@ -280,6 +280,7 @@
 ;;  :config
 ;;  (load-theme 'doom-peacock t))
 
+
 (use-package ef-themes
   :ensure t ; 确保包已安装，若不存在则自动从 GNU ELPA 安装[1,6](@ref)
   :demand t ; 确保在Emacs启动时立即加载
@@ -304,12 +305,11 @@
   (mapc #'disable-theme custom-enabled-themes)
 
   ;; 加载 ef-dark 主题[4](@ref)
-  (load-theme 'ef-elea-dark :no-confirm) ; 使用 :no-confirm 避免确认提示
+  (load-theme 'ef-cyprus :no-confirm) ; 使用 :no-confirm 避免确认提示
 
   ;; 或者，使用 ef-themes 提供的命令加载，它会自动运行一些后期处理钩子[4](@ref)
   ;; (ef-themes-select 'ef-dark)
 )
-
 
 
 ;; 图标支持

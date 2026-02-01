@@ -1,7 +1,4 @@
 ls 
-open . 
-git init 
-ls 
 ls -a 
 cd  .git/ 
 ls 
@@ -126,3 +123,6 @@ rustc --version
 rustup component add rust-analyzer
 ls 
 pwd 
+git add .
+git commit -m "更新C-c o C-c 2 3 配置"
+git push
