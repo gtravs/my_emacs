@@ -45,10 +45,13 @@
   (not (buffer-file-name buffer)))
 
 (defun my/file-tab-buffers ()
-  "把访问文件的缓冲区加入标签列表。
-从 Dired 预览打开的文件也显示标签，否则窗口里“没有文件名”，
-C-c 2 / C-o 之后很难判断当前到底是哪个文件。"
-  (seq-filter #'buffer-file-name (buffer-list)))
+  "只把“正式打开”的文件加入标签列表。
+Dired 里 RET 只是临时预览，不占标签（老板本行为）；
+用 C-o 打开、或编辑预览内容后，才会真正生成标签。"
+  (seq-filter (lambda (buffer)
+                (and (buffer-file-name buffer)
+                     (not (buffer-local-value 'my/dired-preview-buffer buffer))))
+              (buffer-list)))
 
 (defun my/file-tab-group ()
   "将已打开文件放在同一标签组。"
