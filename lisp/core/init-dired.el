@@ -4,8 +4,8 @@
 
 ;; 交互约定：
 ;;   RET      复用已有代码窗口直接打开文件并生成标签；
-;;            没有其他窗口时就地打开，绝不自动创建 C-c 2 式下方分屏
-;;   C-o      同样打开文件并生成标签（保留原按键习惯）
+;;            没有其他窗口时就地打开，不自动创建 C-c 2 式下方分屏
+;;   C-o      在另一个新窗口打开文件（保留当前 Dired），并生成标签
 ;;   C-o      在代码窗口打开文件并固定为标签（不再是临时预览）
 ;;   C-x C-d  选择目录（而不是查看目录内容）
 ;;   C-c 2/3  在当前窗口下方/右侧分屏打开当前目录
@@ -124,15 +124,50 @@
   (my/dired-open-file t))
 
 (defun dired-open-in-best-window ()
-  "在代码窗口打开文件并将其保留为标签。"
+  "复用已有代码窗口打开文件（C-o 之外的回车走这里）。"
   (interactive)
   (my/dired-open-file nil))
 
+(defun my/dired-open-in-new-window ()
+  "在另一个新窗口打开当前文件；供 C-o 使用，保留当前 Dired 窗口。
+优先从已有代码窗口分屏，空间不足时退回复用窗口。"
+  (interactive)
+  (let ((file (dired-get-file-for-visit)))
+    (if (file-directory-p file)
+        (progn (dired-find-file) (my/dired-fit-window (selected-window)))
+      (let* ((buffer (find-file-noselect file))
+             (origin (selected-window))
+             (target (or (cl-find-if
+                          (lambda (window)
+                            (and (not (eq window origin))
+                                 (not (window-dedicated-p window))
+                                 (not (with-current-buffer (window-buffer window)
+                                        (derived-mode-p 'dired-mode)))))
+                          (window-list))
+                         origin))
+             (new (condition-case nil
+                      (if (>= (window-total-width target) 90)
+                          (split-window target nil 'right)
+                        (split-window target nil 'below))
+                    (error nil))))
+        (with-current-buffer buffer
+          (setq my/dired-preview-buffer nil)
+          (remove-hook 'after-change-functions #'my/dired-promote-preview t))
+        (if (window-live-p new)
+            (progn (set-window-buffer new buffer)
+                   (select-window new))
+          ;; 窗口太小无法分屏时，退回复用目标窗口
+          (set-window-buffer target buffer)
+          (select-window target))
+        (when (fboundp 'centaur-tabs-buffer-update-groups)
+          (with-current-buffer buffer (centaur-tabs-buffer-update-groups)))))))
+
 ;; RET 直接打开文件并生成标签，复用已有代码窗口（不自动分屏、不重复开窗）。
+;; RET 复用已有代码窗口（不新开窗口）；C-o 才在另一个窗口打开。
 (define-key dired-mode-map (kbd "RET") #'dired-open-in-best-window)
 (define-key dired-mode-map (kbd "<return>") #'dired-open-in-best-window)
-(define-key dired-mode-map (kbd "C-o") #'dired-open-in-best-window)
-(define-key dired-mode-map (kbd "C-c o") #'dired-open-in-best-window)
+(define-key dired-mode-map (kbd "C-o") #'my/dired-open-in-new-window)
+(define-key dired-mode-map (kbd "C-c o") #'my/dired-open-in-new-window)
 ;; F 新建空文件；+ 继续用于新建目录。
 (define-key dired-mode-map (kbd "F") #'dired-create-empty-file)
 
