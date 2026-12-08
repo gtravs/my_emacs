@@ -67,6 +67,8 @@
 (defvar lsp-bridge-enable-inlay-hint)
 (defvar lsp-bridge-python-lsp-server)
 (defvar lsp-bridge-python-multi-lsp-server)
+(defvar lsp-bridge-default-mode-hooks)
+(defvar acm-backend-capf-mode-hooks)
 (defvar eglot--managed-mode)
 (defvar eglot-watch-files-outside-project-root)
 (defvar eglot-max-file-watches)
@@ -160,6 +162,13 @@
                     (executable-find "ruff"))
                "pyright_ruff")
               (t nil)))
+
+  ;; 本机没有 Markdown 语言服务器（vale-ls / marksman），
+  ;; 让 Markdown 继续走 Tree-sitter，避免 lsp-bridge 报“找不到命令”。
+  (setq lsp-bridge-default-mode-hooks
+        (delq 'markdown-mode-hook lsp-bridge-default-mode-hooks))
+  (setq acm-backend-capf-mode-hooks
+        (delq 'markdown-mode-hook acm-backend-capf-mode-hooks))
 
   ;; 让全局模式跳过标记为 Eglot 的缓冲区
   (add-to-list 'lsp-bridge-enable-predicates #'my/lsp--bridge-allowed-p)
