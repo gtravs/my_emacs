@@ -92,7 +92,7 @@ C-c 2 / C-o 之后很难判断当前到底是哪个文件。"
           (t . (monospace 1.2))))
   :config
   (mapc #'disable-theme custom-enabled-themes)
-  (load-theme 'ef-bio :no-confirm))
+  (load-theme 'ef-cyprus :no-confirm))
 
 (provide 'init-ui)
 ;;; init-ui.el ends here
