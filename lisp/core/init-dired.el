@@ -142,7 +142,8 @@
   (dired default-directory))
 
 (defun my/split-window-dired (side)
-  "在当前窗口的 SIDE 分屏显示当前目录，焦点留在原窗口。"
+  "在当前窗口的 SIDE 分屏显示当前目录，并选中新的 Dired 窗口。
+这样紧接着按 C-o 就能直接打开文件，不会因为焦点还在代码窗口而报错。"
   (let* ((directory default-directory)
          (size (if (eq side 'below) (window-total-height) (window-total-width)))
          (amount (max 1 (floor (* size 0.4))))
@@ -153,6 +154,7 @@
                    (error nil))))
     (unless window (user-error "当前窗口太小，无法分屏显示目录"))
     (set-window-buffer window (dired-noselect directory))
+    (select-window window)
     (when (eq side 'below)
       (set-window-parameter window 'my-dired-auto-fit t)
       (my/dired-fit-window window))))
