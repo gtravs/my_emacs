@@ -108,20 +108,29 @@ lsp-bridge 会按文件类型自动找对应程序，本机已装好：
 
 - `C-c d c`：选中代码 → 输入问题 → 在 `*DeepSeek 咨询*` 里流式查看回答
 - `C-u C-c d c`：不选代码，直接咨询整个缓冲区
-- `C-c C-c`：在咨询缓冲区继续追问（同一个缓冲区里保留上下文）
+- `C-c C-c`：在同一缓冲区继续追问（自动带上上下文）
 
-实现走 DeepSeek Harness 自带的 `dsh headless`，复用本机已登录的账号与套餐，
-**不需要额外 API Key**。默认以只读权限运行，DeepSeek 只能读代码，不能改文件。
+默认走 DeepSeek 官方 API（`https://api.deepseek.com`，流式返回），只差一个 API Key。
+任选一种方式配置一次即可：
 
-自定义入口在 `lisp/tools/init-deepseek.el`：
+1. `M-x my/deepseek-set-api-key`（写入 `~/.config/deepseek/api-key`，权限 600）
+2. 在 shell 里 `export DEEPSEEK_API_KEY=...` 后重启 Emacs
+3. 在 `lisp/local/init-local.el` 里 `(setq my/deepseek-api-key "...")`
+
+换端点或模型（例如火山方舟等其他 OpenAI 兼容服务）：
 
 ```elisp
-(setq my/deepseek-arguments '("headless" "--permission-mode" "read-only"
-                              "--approval-policy" "never" "-"))
+(setq my/deepseek-api-url "https://你的端点/v1/chat/completions"
+      my/deepseek-model   "deepseek-chat")
 ```
 
-如果你更想走官方 API（`api.deepseek.com` 或任意 OpenAI 兼容端点），
-把 `my/deepseek-command` 设成一个从 stdin 读问题、向 stdout 输出回答的命令即可。
+想改用 DeepSeek Harness 的无头模式（能读项目文件、可做工具调用）：
+
+```elisp
+(setq my/deepseek-backend 'dsh)
+```
+
+它同样使用上面的 API Key，并以只读权限运行（`--permission-mode read-only`）。
 
 Codex 的 `C-c a c` 保持原样（需要本机安装 codex）。
 
