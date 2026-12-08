@@ -114,7 +114,19 @@
               ;; 回车打开：文件是正常可编辑缓冲区，只是先不占标签，
               ;; 也不会因为编辑而自动“转正”（那是旧的预览语义，已去掉）。
               (setq my/dired-preview-buffer t))))
-          (set-window-buffer target buffer)
+          (let ((previous (window-buffer target)))
+            (set-window-buffer target buffer)
+            ;; 回车是“复用窗口”：让原来的文件让出标签位（缓冲区保留，不丢内容），
+            ;; 有未保存修改、或在其他窗口仍可见时不动它。
+            (when (and (not (eq previous buffer))
+                       (buffer-live-p previous)
+                       (buffer-file-name previous)
+                       (not (buffer-modified-p previous))
+                       (not (get-buffer-window previous t)))
+              (with-current-buffer previous
+                (setq my/dired-preview-buffer t)
+                ;; 之后如果在这个缓冲区里开始编辑，让标签自动回来。
+                (add-hook 'after-change-functions #'my/dired-promote-preview nil t))))
           (when (fboundp 'centaur-tabs-buffer-update-groups)
             (with-selected-window target (centaur-tabs-buffer-update-groups))))))))
 
