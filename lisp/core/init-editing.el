@@ -25,6 +25,7 @@
 (delete-selection-mode 1)           ; 选中文本后输入即替换
 (column-number-mode 1)              ; 模式行显示列号
 (global-auto-revert-mode 1)         ; 文件被外部修改时自动刷新
+(global-so-long-mode 1)             ; 超长行（压缩后的 JS、日志）自动降级，避免卡死
 (setq inhibit-startup-message t
       inhibit-startup-screen t)
 

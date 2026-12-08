@@ -119,6 +119,10 @@
   "`global-lsp-bridge-mode' 的启用谓词：Eglot 缓冲区不启用 lsp-bridge。"
   (not (eq (or my/lsp-client-override my/lsp-default-client) 'eglot)))
 
+(defun my/lsp--buffer-size-ok-p ()
+  "超大文件不启用 lsp-bridge，避免语言服务器把 Emacs 拖慢。"
+  (< (buffer-size) 800000))
+
 (defun my/lsp--bridge-mode-hook ()
   "lsp-bridge 启用后，关闭重复的补全与语法检查来源。"
   (when lsp-bridge-mode
@@ -155,7 +159,7 @@
         lsp-bridge-auto-format-code-idle nil
         ;; 保留本配置统一的备份策略
         lsp-bridge-disable-backup nil
-        lsp-bridge-enable-hover-diagnostic t
+        lsp-bridge-enable-hover-diagnostic nil ; 悬停诊断会在光标移动时增加开销
         lsp-bridge-enable-signature-help t
         lsp-bridge-enable-inlay-hint nil)
 
@@ -182,6 +186,7 @@
 
   ;; 让全局模式跳过标记为 Eglot 的缓冲区
   (add-to-list 'lsp-bridge-enable-predicates #'my/lsp--bridge-allowed-p)
+  (add-to-list 'lsp-bridge-enable-predicates #'my/lsp--buffer-size-ok-p)
   (global-lsp-bridge-mode)
   (add-hook 'lsp-bridge-mode-hook #'my/lsp--bridge-mode-hook)
   (add-hook 'after-change-major-mode-hook #'my/lsp--turn-off-flycheck 'append))

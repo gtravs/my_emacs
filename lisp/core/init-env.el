@@ -28,6 +28,16 @@
   (require 'comp)
   (add-to-list 'native-comp-driver-options "-mmacosx-version-min=15.0"))
 
+;; 原生编译：第三方包缺少可选依赖时会刷一串 native-compiler 警告（⛔ Warning），
+;; 这里不报告这些告警；输出仍保留在 *Async-native-compile-log* 里可查。
+;; 并发降到 2，避免编译时抢占 CPU 造成输入卡顿。
+(when (require 'comp-run nil t)
+  (setq native-comp-async-report-warnings-errors nil
+        native-comp-async-jobs-number 2))
+
+;; macOS 上字体缓存压缩会造成周期性输入卡顿，用内存换流畅。
+(setq inhibit-compacting-font-caches t)
+
 ;; ===========================================================================
 ;; 软件源与 use-package
 ;; ===========================================================================

@@ -149,6 +149,17 @@ Codex 的 `C-c a c` 保持原样（需要本机安装 codex）。
 个人机器专属设置（密钥、路径）写到 `lisp/local/init-local.el`，
 该目录已被 `.gitignore` 忽略。
 
+## 性能
+
+- 原生编译：不报告第三方包的 `native-compiler` 告警（缺少可选依赖时必然出现），
+  并把并发限制为 2，避免首次启动或更新包时抢占 CPU 造成卡顿。
+  编译输出仍保留在 `*Async-native-compile-log*`。
+- macOS 关闭字体缓存压缩（`inhibit-compacting-font-caches`），减少周期性输入卡顿。
+- 超长行自动进入 `so-long-mode`（压缩后的 JS、日志文件）。
+- 超过 800KB 的文件不启用 lsp-bridge，避免巨型文件拖住语言服务器。
+- LSP 缓冲区自动关闭 Flycheck / Company：补全由 lsp-bridge 的 acm 接管，
+  诊断由 lsp-bridge 自己渲染，避免同一份工作做两遍。
+
 ## 排错
 
 | 现象 | 处理 |
