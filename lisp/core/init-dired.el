@@ -26,6 +26,12 @@
 ;; 非空表示从 Dired 临时查看的文件，编辑后自动保留为正式标签。
 (defvar-local my/dired-preview-buffer nil)
 
+(defun my/dired-refresh-tabs ()
+  "centaur-tabs 启用时刷新标签栏；其它标签栏实现下什么都不做。"
+  (when (and (bound-and-true-p centaur-tabs-mode)
+             (fboundp 'centaur-tabs-buffer-update-groups))
+    (ignore-errors (centaur-tabs-buffer-update-groups))))
+
 ;; ===========================================================================
 ;; 打开目录：右侧 side window
 ;; ===========================================================================
@@ -58,7 +64,8 @@
   "编辑预览时将它保留为普通文件标签。"
   (when my/dired-preview-buffer
     (setq my/dired-preview-buffer nil)
-    (remove-hook 'after-change-functions #'my/dired-promote-preview t)))
+    (remove-hook 'after-change-functions #'my/dired-promote-preview t)
+    (my/dired-refresh-tabs)))
 
 ;; ===========================================================================
 ;; 目录窗口按内容自适应高度
@@ -115,6 +122,7 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
               (setq my/dired-preview-buffer t))))
           (let ((previous (window-buffer target)))
             (set-window-buffer target buffer)
+            (my/dired-refresh-tabs)
             ;; 回车是“复用窗口”：让原来的文件让出标签位（缓冲区保留，不丢内容），
             ;; 有未保存修改、或在其他窗口仍可见时不动它。
             (when (and (not keep-old-tab)
@@ -171,9 +179,11 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
           (remove-hook 'after-change-functions #'my/dired-promote-preview t))
         (if (window-live-p new)
             (progn (set-window-buffer new buffer)
+                   (my/dired-refresh-tabs)
                    (select-window new))
           ;; 窗口太小无法分屏时，退回复用目标窗口
           (set-window-buffer target buffer)
+          (my/dired-refresh-tabs)
           (select-window target))))))
 
 ;; RET 直接打开文件并生成标签，复用已有代码窗口（不自动分屏、不重复开窗）。
