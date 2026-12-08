@@ -3,9 +3,9 @@
 ;;; Commentary:
 
 ;; 交互约定：
-;;   RET      复用已有窗口预览文件，不新增标签；没有其他窗口时就地打开，
-;;            绝不自动创建 C-c 2 式下方分屏
-;;   C-o      正式打开文件并生成标签
+;;   RET      复用已有代码窗口直接打开文件（正常可编辑缓冲区），不新增标签；
+;;            没有其他窗口时就地打开，绝不自动创建 C-c 2 式下方分屏
+;;   C-o      打开文件并生成标签
 ;;   C-o      在代码窗口打开文件并固定为标签（不再是临时预览）
 ;;   C-x C-d  选择目录（而不是查看目录内容）
 ;;   C-c 2/3  在当前窗口下方/右侧分屏打开当前目录
@@ -111,8 +111,9 @@
               (setq my/dired-preview-buffer nil)
               (remove-hook 'after-change-functions #'my/dired-promote-preview t))
              ((not existing)
-              (setq my/dired-preview-buffer t)
-              (add-hook 'after-change-functions #'my/dired-promote-preview nil t))))
+              ;; 回车打开：文件是正常可编辑缓冲区，只是先不占标签，
+              ;; 也不会因为编辑而自动“转正”（那是旧的预览语义，已去掉）。
+              (setq my/dired-preview-buffer t))))
           (set-window-buffer target buffer)
           (when (fboundp 'centaur-tabs-buffer-update-groups)
             (with-selected-window target (centaur-tabs-buffer-update-groups))))))))
