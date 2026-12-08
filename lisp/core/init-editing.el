@@ -147,8 +147,19 @@
             (delete-window window))))))))
 
 ;; 保留原有习惯，也提供不覆盖标准 C-q 的按键。
+(defun my/kill-buffer-hard ()
+  "强制关闭当前缓冲区（即使它还在其他窗口显示），并收起当前窗口。"
+  (interactive)
+  (let ((buffer (current-buffer))
+        (window (selected-window)))
+    (when (kill-buffer buffer)
+      (when (and (window-live-p window) (not (one-window-p t)))
+        (delete-window window)))))
+
+;; C-q：温和关闭（同一文件还有其他分屏时只收当前分屏）
+;; C-c q：强制 kill 缓冲区；标准 C-x k 仍然可用
 (global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
-(global-set-key (kbd "C-c q") #'my-ultimate-kill-buffer-and-window)
+(global-set-key (kbd "C-c q") #'my/kill-buffer-hard)
 
 ;; Hexl 自带的 C-q 优先于全局绑定；保留原功能到 C-c C-q。
 (with-eval-after-load 'hexl

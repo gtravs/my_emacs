@@ -41,6 +41,24 @@
             (goto-char (point-max)))))
       (message "Eshell shown."))))
 
+(defun my/term-close ()
+  "关闭当前终端缓冲区（含其进程），并收起当前窗口。"
+  (interactive)
+  (let ((buffer (current-buffer))
+        (window (selected-window)))
+    (when-let* ((process (get-buffer-process buffer)))
+      (set-process-query-on-exit-flag process nil))
+    (when (kill-buffer buffer)
+      (when (and (window-live-p window) (not (one-window-p t)))
+        (delete-window window)))))
+
+;; 终端 char/line 模式下 C-q 不再发送裸 C-q，而是直接关闭终端。
+(with-eval-after-load 'term
+  (define-key term-raw-map (kbd "C-q") #'my/term-close)
+  (define-key term-mode-map (kbd "C-q") #'my/term-close)
+  (define-key term-raw-map (kbd "C-c q") #'my/term-close)
+  (define-key term-mode-map (kbd "C-c q") #'my/term-close))
+
 (global-set-key (kbd "C-`") #'my-eshell-toggle)
 
 (defun my/eshell-always-right ()
