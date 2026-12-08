@@ -160,7 +160,7 @@
   "把 BEGIN..END 的代码整理成上下文段落。"
   (let* ((source (or (and buffer-file-name (file-name-nondirectory buffer-file-name))
                      (buffer-name)))
-         (mode (format-mode-line mode-name))
+         (mode (symbol-name major-mode))
          (content (buffer-substring-no-properties begin end))
          (truncated (> (length content) my/deepseek-max-context-chars)))
     (when truncated
@@ -226,65 +226,73 @@
                       `((max_tokens . ,my/deepseek-max-tokens))))))
          (body-file (make-temp-file "deepseek-body-"))
          (header-file (make-temp-file "deepseek-header-"))
-         (stderr-buffer (generate-new-buffer " *deepseek stderr*")))
+         (stderr-buffer (generate-new-buffer " *deepseek stderr*"))
+         (out-buffer (generate-new-buffer " *deepseek out*"))
+         (process nil))
     (with-temp-file body-file
       (set-buffer-file-coding-system 'utf-8-unix)
       (insert payload))
     (with-temp-file header-file
       (insert (format "Authorization: Bearer %s\nContent-Type: application/json\n" key)))
     (set-file-modes header-file #o600)
-    (let ((process
-           (make-process
-            :name "deepseek-api"
-            :buffer nil
-            :command (list "curl" "-sS" "-N"
-                           "--header" (concat "@" header-file)
-                           "--data-binary" (concat "@" body-file)
-                           my/deepseek-api-url)
-            :connection-type 'pipe
-            :coding 'utf-8-unix
-            :noquery t
-            :filter #'my/deepseek--api-filter
-            :sentinel #'my/deepseek--sentinel
-            :stderr stderr-buffer)))
-      (setq my/deepseek--process process
-            my/deepseek--stderr-buffer stderr-buffer)
-      (process-put process 'chat-buffer (current-buffer))
-      (process-put process 'body-file body-file)
-      (process-put process 'header-file header-file)
-      (my/deepseek--arm-timeout process))))
+    (setq process
+          (make-process
+           :name "deepseek-api"
+           :buffer out-buffer
+           :command (list "curl" "-sS" "-N"
+                          "--header" (concat "@" header-file)
+                          "--data-binary" (concat "@" body-file)
+                          my/deepseek-api-url)
+           :connection-type 'pipe
+           :coding 'utf-8-unix
+           :noquery t
+           :filter #'my/deepseek--api-filter
+           :sentinel #'my/deepseek--sentinel
+           :stderr stderr-buffer))
+    (setq my/deepseek--process process
+          my/deepseek--stderr-buffer stderr-buffer)
+    (process-put process 'out-buffer out-buffer)
+    (process-put process 'chat-buffer (current-buffer))
+    (process-put process 'body-file body-file)
+    (process-put process 'header-file header-file)
+    (my/deepseek--arm-timeout process)))
 
 (defun my/deepseek--start-dsh (key)
   "用 dsh headless 运行一次任务，把流式输出写入当前缓冲区。"
   (let* ((dsh (or (executable-find "dsh")
                   (and (file-executable-p my/deepseek-dsh-path)
                        my/deepseek-dsh-path)))
-         (stderr-buffer (generate-new-buffer " *deepseek stderr*")))
+         (stderr-buffer (generate-new-buffer " *deepseek stderr*"))
+         (out-buffer (generate-new-buffer " *deepseek out*"))
+         (env (cons (concat "DEEPSEEK_API_KEY=" key)
+                    (seq-remove
+                     (lambda (entry)
+                       (string-match-p
+                        "\\`\\(?:DEEPSEEK_API_KEY\\|all_proxy\\|ALL_PROXY\\|DSH_PROFILE\\|DSH_SESSION_ID\\)="
+                        entry))
+                     process-environment)))
+         (process nil))
     (unless dsh
       (user-error "未找到 dsh；请安装 DeepSeek Harness，或把 `my/deepseek-backend' 改为 api"))
-    (let ((process-environment
-           (cons (concat "DEEPSEEK_API_KEY=" key)
-                 (seq-remove (lambda (entry)
-                               (string-match-p
-                                "\\`\\(?:DEEPSEEK_API_KEY\\|all_proxy\\|ALL_PROXY\\|DSH_PROFILE\\|DSH_SESSION_ID\\)="
-                                entry))
-                             process-environment))))
-      (let ((process (make-process
-                      :name "deepseek-dsh"
-                      :buffer nil
-                      :command (append (list dsh) my/deepseek-dsh-arguments)
-                      :connection-type 'pipe
-                      :coding 'utf-8-unix
-                      :noquery t
-                      :filter #'my/deepseek--plain-filter
-                      :sentinel #'my/deepseek--sentinel
-                      :stderr stderr-buffer)))
-        (setq my/deepseek--process process
-              my/deepseek--stderr-buffer stderr-buffer)
-        (process-put process 'chat-buffer (current-buffer))
-        (my/deepseek--arm-timeout process)
-        (process-send-string process (concat (my/deepseek--transcript) "\n"))
-        (process-send-eof process)))))
+    (let ((process-environment env))
+      (setq process
+            (make-process
+             :name "deepseek-dsh"
+             :buffer out-buffer
+             :command (append (list dsh) my/deepseek-dsh-arguments)
+             :connection-type 'pipe
+             :coding 'utf-8-unix
+             :noquery t
+             :filter #'my/deepseek--plain-filter
+             :sentinel #'my/deepseek--sentinel
+             :stderr stderr-buffer)))
+    (setq my/deepseek--process process
+          my/deepseek--stderr-buffer stderr-buffer)
+    (process-put process 'out-buffer out-buffer)
+    (process-put process 'chat-buffer (current-buffer))
+    (my/deepseek--arm-timeout process)
+    (process-send-string process (concat (my/deepseek--transcript) "\n"))
+    (process-send-eof process)))
 
 (defun my/deepseek--arm-timeout (process)
   "为 PROCESS 设置超时计时器。"
@@ -380,6 +388,11 @@
             (setq my/deepseek--timeout-timer nil))
           (setq my/deepseek--busy nil
                 my/deepseek--process nil)
+          ;; 最后一行可能没有换行符（例如 4xx 的 JSON 正文），退出时补处理。
+          (when (and (stringp my/deepseek--sse)
+                     (not (string-empty-p (string-trim my/deepseek--sse))))
+            (my/deepseek--handle-sse-line my/deepseek--sse)
+            (setq my/deepseek--sse ""))
           (setq-local header-line-format nil)
           (let* ((reply (string-trim (or my/deepseek--reply "")))
                  (raw (string-trim (or my/deepseek--raw "")))
@@ -387,11 +400,11 @@
                  (code (process-exit-status process)))
             (if (not (string-empty-p reply))
                 (my/deepseek--push "assistant" reply)
-              (my/deepseek--append
-               (format "\n[DeepSeek 没有返回内容：退出码 %s]\n%s\n"
-                       code
-                       (or (not (string-empty-p stderr)) raw
-                           "请检查 API Key、网络与 `my/deepseek-api-url'。"))))
+              (let ((reason (cond ((not (string-empty-p stderr)) stderr)
+                                  ((not (string-empty-p raw)) raw)
+                                  (t "请检查 API Key、网络与 `my/deepseek-api-url'。"))))
+                (my/deepseek--append
+                 (format "\n[DeepSeek 没有返回内容：退出码 %s]\n%s\n" code reason))))
             (my/deepseek--append "\n\n你（输入后按 C-c C-c）：\n")
             (setq my/deepseek--input-start (copy-marker (point-max))))
           (my/deepseek--cleanup-temp process)))
@@ -402,8 +415,9 @@
   (dolist (key '(body-file header-file))
     (let ((file (process-get process key)))
       (when (and file (file-exists-p file)) (delete-file file))))
-  (let ((buffer (process-get process 'stderr-buffer)))
-    (when (buffer-live-p buffer) (kill-buffer buffer))))
+  (dolist (key '(stderr-buffer out-buffer))
+    (let ((buffer (process-get process key)))
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
 ;; ===========================================================================
 ;; 入口
@@ -419,6 +433,8 @@
      (list (read-string "咨询 DeepSeek: "))))
   (when (string-empty-p (string-trim question))
     (user-error "请输入问题"))
+  ;; 先确认凭据，避免创建出半成品缓冲区。
+  (my/deepseek--require-key)
   (let* ((context (if (use-region-p)
                       (my/deepseek--context (region-beginning) (region-end))
                     (my/deepseek--context (point-min) (point-max))))
@@ -450,6 +466,7 @@
                    (buffer-substring-no-properties my/deepseek--input-start (point-max)))))
     (when (string-empty-p question)
       (user-error "请输入问题"))
+    (my/deepseek--require-key)
     (my/deepseek--append "\n\nDeepSeek：\n")
     (my/deepseek--push "user" question)
     (my/deepseek--request)))
