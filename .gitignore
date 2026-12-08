@@ -21,3 +21,8 @@ vendor/
 
 # 项目特定的编译输出（如若有）
 build/
+# 第三方源码与本地私有设置
+site-lisp/
+lisp/local/
+var/lsp-bridge-venv/
+eln-cache/
