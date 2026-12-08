@@ -43,7 +43,26 @@
 ;; centaur-tabs 是“全局一套标签”，两个分屏会显示同样的标签，关一个会影响另一个。
 ;; 内置 tab-line 按窗口记录自己的缓冲区历史，正好满足“每个分屏独立标签栏”。
 (require 'tab-line)
-(setq tab-line-tabs-function #'tab-line-tabs-fixed-window-buffers
+
+(defun my/tab-line-tabs-window-files ()
+  "只列当前窗口历史里“真正打开的文件”。
+排除 Dired、*scratch*、终端等非文件缓冲区；当前缓冲区属于某个项目时，
+只保留同项目内的文件，避免别的项目文件混进来。"
+  (let* ((buffers (tab-line-tabs-window-buffers))
+         (current (window-buffer (selected-window)))
+         (default-directory (buffer-local-value 'default-directory current))
+         (root (ignore-errors (project-root (project-current nil default-directory)))))
+    (seq-filter
+     (lambda (buffer)
+       (and (buffer-file-name buffer)
+            (not (with-current-buffer buffer (derived-mode-p 'dired-mode)))
+            (or (null root)
+                (ignore-errors
+                  (file-in-directory-p
+                   (buffer-local-value 'default-directory buffer) root)))))
+     buffers)))
+
+(setq tab-line-tabs-function #'my/tab-line-tabs-window-files
       ;; 关标签只把这个缓冲区从当前窗口的标签栏挪走，不杀 buffer，另一窗口不变
       tab-line-close-tab-function 'bury-buffer
       tab-line-tab-name-function #'tab-line-tab-name-buffer
