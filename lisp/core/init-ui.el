@@ -38,39 +38,20 @@
   :config (setq doom-modeline-height 25))
 
 ;; ===========================================================================
-;; 标签栏：只显示真正的文件缓冲区
+;; 标签栏：每个窗口独立（内置 tab-line）
 ;; ===========================================================================
-(defun my/file-tab-hidden-p (buffer)
-  "仅在文件缓冲区显示文件标签。"
-  (not (buffer-file-name buffer)))
-
-(defun my/file-tab-buffers ()
-  "只把“正式打开”的文件加入标签列表。
-Dired 里 RET / C-o 都会正式打开文件并进入标签；
-只有显式调用 `my/dired-preview-file' 的临时预览不占标签。"
-  (seq-filter (lambda (buffer)
-                (and (buffer-file-name buffer)
-                     (not (buffer-local-value 'my/dired-preview-buffer buffer))))
-              (buffer-list)))
-
-(defun my/file-tab-group ()
-  "将已打开文件放在同一标签组。"
-  '("文件"))
-
-(use-package centaur-tabs
-  :ensure t
-  :demand t
-  :init
-  (setq centaur-tabs-set-icons nil
-        centaur-tabs-set-modified-marker t
-        centaur-tabs-cycle-scope 'tabs)
-  :config
-  (setq centaur-tabs-hide-tab-function   #'my/file-tab-hidden-p
-        centaur-tabs-buffer-list-function #'my/file-tab-buffers
-        centaur-tabs-buffer-groups-function #'my/file-tab-group)
-  (centaur-tabs-mode 1)
-  :bind (("C-c t p" . centaur-tabs-backward)
-         ("C-c t n" . centaur-tabs-forward)))
+;; centaur-tabs 是“全局一套标签”，两个分屏会显示同样的标签，关一个会影响另一个。
+;; 内置 tab-line 按窗口记录自己的缓冲区历史，正好满足“每个分屏独立标签栏”。
+(require 'tab-line)
+(setq tab-line-tabs-function #'tab-line-tabs-fixed-window-buffers
+      ;; 关标签只把这个缓冲区从当前窗口的标签栏挪走，不杀 buffer，另一窗口不变
+      tab-line-close-tab-function 'bury-buffer
+      tab-line-tab-name-function #'tab-line-tab-name-buffer
+      tab-line-tab-name-truncated-max 20)
+(global-tab-line-mode 1)
+;; 若之前加载过 centaur-tabs，关闭它，避免两套标签栏同时出现。
+(when (fboundp 'centaur-tabs-mode)
+  (centaur-tabs-mode -1))
 
 ;; ===========================================================================
 ;; 图标
