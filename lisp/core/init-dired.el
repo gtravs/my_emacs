@@ -3,9 +3,9 @@
 ;;; Commentary:
 
 ;; 交互约定：
-;;   RET      复用已有代码窗口直接打开文件（正常可编辑缓冲区），不新增标签；
+;;   RET      复用已有代码窗口直接打开文件并生成标签；
 ;;            没有其他窗口时就地打开，绝不自动创建 C-c 2 式下方分屏
-;;   C-o      打开文件并生成标签
+;;   C-o      同样打开文件并生成标签（保留原按键习惯）
 ;;   C-o      在代码窗口打开文件并固定为标签（不再是临时预览）
 ;;   C-x C-d  选择目录（而不是查看目录内容）
 ;;   C-c 2/3  在当前窗口下方/右侧分屏打开当前目录
@@ -128,9 +128,9 @@
   (interactive)
   (my/dired-open-file nil))
 
-;; RET 复用已有窗口预览，不新增标签；只有 C-o 正式打开并生成标签。
-(define-key dired-mode-map (kbd "RET") #'my/dired-preview-file)
-(define-key dired-mode-map (kbd "<return>") #'my/dired-preview-file)
+;; RET 直接打开文件并生成标签，复用已有代码窗口（不自动分屏、不重复开窗）。
+(define-key dired-mode-map (kbd "RET") #'dired-open-in-best-window)
+(define-key dired-mode-map (kbd "<return>") #'dired-open-in-best-window)
 (define-key dired-mode-map (kbd "C-o") #'dired-open-in-best-window)
 (define-key dired-mode-map (kbd "C-c o") #'dired-open-in-best-window)
 ;; F 新建空文件；+ 继续用于新建目录。
