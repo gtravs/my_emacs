@@ -16,8 +16,7 @@
 (package-initialize)
 
 ;; 刷新包内容（仅在需要时）
-(unless package-archive-contents
-  (package-refresh-contents))
+;; 启动时不强制刷新软件源；需要安装或更新时再手动刷新。
 
 ;; ========== use-package 配置 ==========
 ;; 如果没有安装 use-package，则自动安装它
@@ -36,7 +35,7 @@
 (use-package exec-path-from-shell
   :ensure t
   :config
-  (when (daemonp)  ; 如果以 daemon 模式运行
+  (when (or (daemonp) (memq window-system '(mac ns x)))
     (setq exec-path-from-shell-variables
           '("PATH"
             "MANPATH"
@@ -57,9 +56,21 @@
   (setq auto-save-file-name-transforms
         `((".*" ,(no-littering-expand-var-file-name "auto-save/") t))))
 
-;; 禁用备份文件
-(setq make-backup-files nil)
-(setq auto-save-default nil)
+;; 备份和自动保存由 init-basic 统一管理。
+
+;; Emacs 31 内置 Markdown Tree-sitter 与即时标记显示。
+(when (and (>= emacs-major-version 31)
+           (fboundp 'treesit-language-available-p)
+           (treesit-language-available-p 'markdown)
+           (treesit-language-available-p 'markdown-inline)
+           (require 'markdown-ts-mode nil t))
+  (add-to-list 'auto-mode-alist '("\\.md\\'" . markdown-ts-mode))
+  (add-to-list 'auto-mode-alist '("\\.markdown\\'" . markdown-ts-mode))
+  (add-hook 'markdown-ts-mode-hook
+            (lambda ()
+              (when (bound-and-true-p tree-sitter-mode) (tree-sitter-mode -1))
+              (when (require 'markdown-ts-appear nil t)
+                (markdown-ts-appear-mode 1)))))
 
 ;; md 
 (use-package flymd
@@ -193,17 +204,8 @@
           (counsel-projectile-find-file marginalia-annotate-file)))
   )
 
-;; **7. 可选：添加平滑滚动效果**
-(use-package ivy-posframe
-  :ensure t
-  :after ivy
-  :init
-  ;; 使用 posframe 显示候选框（更现代的外观）
-  ;; 注意：此包可能需要额外依赖，且在某些终端中可能不支持
-  ;; 如果你使用图形界面，可以取消注释以下行尝试
-   (setq ivy-display-function #'ivy-posframe-display-at-frame-center)
-   (ivy-posframe-mode 1) ; 启用
-  )
+;; 使用普通 minibuffer，避免浮动候选窗口影响布局和焦点。
+;; 将来实现悬浮统一入口时再单独设计显示方式。
 
 ;; ========== 最终通用配置建议 ==========
 ;; 确保在所有配置加载后，设置与你的 ef-dark 主题[4](@ref)协调的颜色
@@ -253,10 +255,41 @@
   (add-to-list 'projectile-project-root-files-bottom-up "Cargo.toml")
   ;; 性能优化：使用 fd 替代 find
   (setq projectile-indexing-method 'alien)
-  (setq projectile-generic-command "fd . -0 --type f --color=never"))
+  (when (executable-find "fd")
+    (setq projectile-generic-command "fd . -0 --type f --color=never")))
 
 ;; 将 M-p 绑定到 projectile-find-file 命令
 (define-key projectile-mode-map (kbd "M-p") 'projectile-find-file)
+
+;; 文件缓冲区显示标签，Dired 和其他工具窗口不显示。
+(defvar-local my/dired-preview-buffer nil
+  "非空表示从 Dired 临时查看的文件，编辑后自动保留。")
+
+(use-package centaur-tabs
+  :demand t
+  :init
+  (setq centaur-tabs-set-icons nil
+        centaur-tabs-set-modified-marker t
+        centaur-tabs-cycle-scope 'tabs)
+  :config
+  (defun my/file-tab-hidden-p (buffer)
+    "仅在文件缓冲区显示文件标签。"
+    (not (buffer-file-name buffer)))
+  (defun my/file-tab-buffers ()
+    "只把访问文件的缓冲区加入标签列表。"
+    (seq-filter (lambda (buffer)
+                  (and (buffer-file-name buffer)
+                       (not (buffer-local-value 'my/dired-preview-buffer buffer))))
+                (buffer-list)))
+  (defun my/file-tab-group ()
+    "将已打开文件放在同一标签组。"
+    '("文件"))
+  (setq centaur-tabs-hide-tab-function #'my/file-tab-hidden-p
+        centaur-tabs-buffer-list-function #'my/file-tab-buffers
+        centaur-tabs-buffer-groups-function #'my/file-tab-group)
+  (centaur-tabs-mode 1)
+  :bind (("C-c t p" . centaur-tabs-backward)
+         ("C-c t n" . centaur-tabs-forward)))
 
 ;; ========== 界面增强 ==========
 ;; 禁用 which-key 的自动模式，改为手动触发
@@ -265,12 +298,13 @@
   (which-key-mode -1)  ; 禁用自动模式
   ;; 设置手动调用的快捷键
   :bind
-  (("C-h k" . which-key-show-top-level)   ; 显示顶层快捷键
-   ("C-h p" . which-key-show-major-mode)  ; 显示当前主模式快捷键
-   ("C-h w" . which-key-show-full-hierarchy))) ; 显示完整层级
+  (("C-c h k" . which-key-show-top-level)   ; 显示顶层快捷键
+   ("C-c h p" . which-key-show-major-mode)  ; 显示当前主模式快捷键
+   ("C-c h w" . which-key-show-full-hierarchy))) ; 显示完整层级
 
 ;; 现代化模式行
 (use-package doom-modeline
+  :init (setq doom-modeline-icon nil)
   :hook (after-init . doom-modeline-mode)
   :config
   (setq doom-modeline-height 25))
@@ -287,12 +321,12 @@
   :init
   ;; 基本自定义设置（必须在加载主题前完成）[4](@ref)
   ;; 启用混合字体，使表格、代码块等使用等宽字体，保证对齐
-  (setq ef-themes-mixed-fonts t)
+  (setq modus-themes-mixed-fonts t)
   ;; 让UI元素（如模式栏）使用比例字体（如果喜欢的话）
   ;; (setq ef-themes-variable-pitch-ui t) ; 取消注释以启用
 
   ;; 自定义标题样式：1级标题使用细体可变宽字体并放大，2级标题加粗并稍放大，其余级别使用等宽字体[4](@ref)
-  (setq ef-themes-headings
+  (setq modus-themes-headings
         '((1 . (variable-pitch light 1.9))
           (2 . (variable-pitch bold 1.6))
           (t . (monospace 1.2))))
@@ -305,7 +339,7 @@
   (mapc #'disable-theme custom-enabled-themes)
 
   ;; 加载 ef-dark 主题[4](@ref)
-  (load-theme 'ef-cyprus :no-confirm) ; 使用 :no-confirm 避免确认提示
+  (load-theme 'ef-bio :no-confirm) ; 使用 :no-confirm 避免确认提示
 
   ;; 或者，使用 ef-themes 提供的命令加载，它会自动运行一些后期处理钩子[4](@ref)
   ;; (ef-themes-select 'ef-dark)
@@ -328,23 +362,181 @@
   (("C-." . avy-goto-char-timer)
    ("C-," . avy-goto-line)))
 
-;; Dashboard - 启动画面
-(use-package dashboard
-  :ensure t
-  :config
-  (dashboard-setup-startup-hook)
-  (setq dashboard-center-content t)
-  (setq dashboard-items '((recents . 5)
-                          (agenda . 5)
-                          (bookmarks . 3)))
-  ;; 自定义标题
-  (setq dashboard-item-names
-        '(("Recent Files:" . "🚀 快速开始")
-          ("Agenda for today:" . "")
-          ("Agenda for the coming week:" . "🌟 工作区")
-          ("Bookmarks:" ."🔖 书签")))
-  (setq dashboard-banner-logo-title "欢迎回家！")
-  (setq dashboard-startup-banner 'logo))
+;; 工作入口和交互式终端。
+
+(defun my/terminal ()
+  "打开或返回内置的交互式终端；已有进程继续运行。"
+  (interactive)
+  (let ((buffer (get-buffer "*Home Terminal*")))
+    (if (and (buffer-live-p buffer) (get-buffer-process buffer)
+             (process-live-p (get-buffer-process buffer)))
+        (switch-to-buffer buffer)
+      (let ((shell (or (getenv "SHELL") shell-file-name "/bin/sh"))
+            (default-directory (if (or (file-remote-p default-directory)
+                                       (not (file-directory-p default-directory)))
+                                   (expand-file-name "~/")
+                                 default-directory)))
+        (unless (file-executable-p shell)
+          (user-error "找不到可执行的 Shell：%s" shell))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer
+            (rename-buffer "*Home Terminal (finished)*" t)))
+        (ansi-term shell "Home Terminal")))))
+
+(defun my/recent-files ()
+  "选择最近打开的文件。"
+  (interactive)
+  (require 'recentf)
+  (unless recentf-mode (recentf-mode 1))
+  (if recentf-list
+      (call-interactively #'counsel-recentf)
+    (message "暂无最近文件")))
+
+(defun my/workflow ()
+  "通过统一入口打开文件、项目、命令或交互式终端。"
+  (interactive)
+  (let* ((actions '(("文件" . find-file)
+                    ("目录" . my/dired-open-directory)
+                    ("项目" . projectile-switch-project)
+                    ("最近文件" . my/recent-files)
+                    ("缓冲区" . ivy-switch-buffer)
+                    ("命令" . counsel-M-x)
+                    ("终端" . my/terminal)))
+         (choice (completing-read "工作入口: " actions nil t)))
+    (call-interactively (cdr (assoc choice actions)))))
+
+(global-set-key (kbd "C-c h t") #'my/terminal)
+(global-set-key (kbd "C-c h r") #'my/recent-files)
+(global-set-key (kbd "C-c SPC") #'my/workflow)
+
+;; 选择代码后向本机 Codex 咨询；异步运行，不修改当前文件。
+(require 'subr-x)
+(require 'json)
+(defvar-local my/codex-chat-process nil)
+(defvar-local my/codex-chat-input-start nil)
+(defvar-local my/codex-chat-busy t)
+
+(defvar my/codex-chat-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map text-mode-map)
+    (define-key map (kbd "C-c C-c") #'my/codex-chat-send)
+    map))
+
+(define-derived-mode my/codex-chat-mode text-mode "Codex对话"
+  "Codex 连续咨询；输入问题后按 C-c C-c 发送。")
+
+(defun my/codex-chat-write (process text)
+  (let ((buffer (process-buffer process)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t) (moving (= (point) (point-max))))
+          (goto-char (point-max))
+          (insert text)
+          (when moving (goto-char (point-max))))))))
+
+(defun my/codex-chat-request (process request)
+  (process-send-string process (concat (json-encode request) "\n")))
+
+(defun my/codex-chat-submit (process question)
+  (my/codex-chat-request process
+    `((id . 3) (method . "turn/start")
+      (params . ((threadId . ,(process-get process 'thread-id))
+                 (input . [((type . "text") (text . ,question))]))))))
+
+(defun my/codex-chat-send ()
+  "发送当前对话窗口底部输入的问题。"
+  (interactive)
+  (unless (and (process-live-p my/codex-chat-process) my/codex-chat-input-start)
+    (user-error "Codex 会话已关闭"))
+  (when my/codex-chat-busy (user-error "请等待当前回答完成"))
+  (let ((question (string-trim (buffer-substring-no-properties my/codex-chat-input-start (point-max)))))
+    (when (string-empty-p question) (user-error "请输入问题"))
+    (setq my/codex-chat-busy t)
+    (goto-char (point-max))
+    (insert "\n\nCodex：\n")
+    (my/codex-chat-submit my/codex-chat-process question)))
+
+(defun my/codex-chat-filter (process chunk)
+  "处理 Codex app-server 的逐行 JSON 事件。"
+  (let* ((pending (concat (or (process-get process 'pending) "") chunk))
+         (lines (split-string pending "\n"))
+         (tail (car (last lines))))
+    (process-put process 'pending tail)
+    (dolist (line (butlast lines))
+      (unless (string-empty-p line)
+        (condition-case err
+            (let* ((event (json-parse-string line :object-type 'alist :array-type 'list :null-object nil :false-object nil))
+                   (id (alist-get 'id event))
+                   (method (alist-get 'method event))
+                   (params (alist-get 'params event))
+                   (failure (alist-get 'error event)))
+              (cond
+               (failure
+                (my/codex-chat-write process (format "\nCodex 错误：%s\n" (alist-get 'message failure)))
+                (delete-process process))
+               ((eql id 1)
+                (my/codex-chat-request process
+                  `((id . 2) (method . "thread/start")
+                    (params . ((cwd . ,(process-get process 'cwd)) (sandbox . "read-only")
+                               (approvalPolicy . "never") (ephemeral . t))))))
+               ((eql id 2)
+                (process-put process 'thread-id (alist-get 'id (alist-get 'thread (alist-get 'result event))))
+                (my/codex-chat-submit process (process-get process 'initial-prompt)))
+               ((equal method "item/agentMessage/delta")
+                (my/codex-chat-write process (or (alist-get 'delta params) "")))
+               ((equal method "turn/completed")
+                (let* ((turn (alist-get 'turn params)) (status (alist-get 'status turn)))
+                  (unless (equal status "completed")
+                    (my/codex-chat-write process (format "\n[状态：%s %s]" status (or (alist-get 'error turn) "")))))
+                (my/codex-chat-write process "\n\n你（输入后按 C-c C-c）：\n")
+                (when (buffer-live-p (process-buffer process))
+                  (with-current-buffer (process-buffer process)
+                    (setq my/codex-chat-busy nil
+                          my/codex-chat-input-start (copy-marker (point-max))))))))
+          (error (my/codex-chat-write process (format "\n[流式消息解析失败：%s]\n" (error-message-string err)))))))))
+
+(defun my/codex-ask-region (begin end question)
+  "把选区和问题发送给 Codex，实时显示并支持后续追问。"
+  (interactive
+   (progn
+     (unless (use-region-p) (user-error "请先选中要咨询的代码"))
+     (list (region-beginning) (region-end) (read-string "咨询 Codex: "))))
+  (when (string-empty-p (string-trim question)) (user-error "请输入问题"))
+  (let* ((codex (or (executable-find "codex")
+                    (let ((fallback "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"))
+                      (when (file-executable-p fallback) fallback))))
+         (source (or (and buffer-file-name (file-name-nondirectory buffer-file-name)) (buffer-name)))
+         (content (buffer-substring-no-properties begin end))
+         (cwd (if (file-remote-p default-directory) (expand-file-name "~/") default-directory))
+         (prompt (format "请针对以下用户选中的代码回答问题。只提供建议和解释，不要修改文件。\n文件名：%s\n问题：%s\n\n选中内容：\n%s" source question content)))
+    (unless codex (user-error "未找到 codex；请确保已安装并加入 PATH"))
+    (let ((output (generate-new-buffer "*Codex 咨询*"))
+          (log-buffer (generate-new-buffer " *Codex 服务日志*")))
+      (with-current-buffer output
+        (my/codex-chat-mode)
+        (insert (format "咨询：%s\n文件：%s\n\nCodex：\n" question source))
+        (let ((process (make-process
+                        :name "codex-chat" :buffer output :stderr log-buffer
+                        :command (list codex "app-server") :coding 'utf-8-unix
+                        :connection-type 'pipe :noquery t :filter #'my/codex-chat-filter
+                        :sentinel (lambda (proc event)
+                                    (when (memq (process-status proc) '(exit signal))
+                                      (my/codex-chat-write proc (format "\n[Codex 会话结束：%s]\n" (string-trim event)))
+                                      (when (buffer-live-p (process-get proc 'log-buffer))
+                                        (when (buffer-live-p (process-buffer proc))
+                                          (with-current-buffer (process-buffer proc)
+                                            (goto-char (point-max))
+                                            (insert (with-current-buffer (process-get proc 'log-buffer) (buffer-string)))))
+                                        (kill-buffer (process-get proc 'log-buffer))))))))
+          (setq my/codex-chat-process process)
+          (process-put process 'log-buffer log-buffer)
+          (process-put process 'cwd cwd)
+          (process-put process 'initial-prompt prompt)
+          (my/codex-chat-request process '((id . 1) (method . "initialize")
+                                           (params . ((clientInfo . ((name . "emacs") (version . "1.0")))))))
+          (add-hook 'kill-buffer-hook (lambda () (when (process-live-p my/codex-chat-process) (delete-process my/codex-chat-process))) nil t)))
+      (pop-to-buffer output))))
+(global-set-key (kbd "C-c a c") #'my/codex-ask-region)
 
 ;; ========== 语法检查 ==========
 (use-package flycheck
@@ -362,7 +554,7 @@
 (use-package lsp-mode
   :ensure t
   :commands (lsp lsp-deferred)
-  :hook (((prog-mode c-mode c++-mode python-mode rust-mode js-mode typescript-mode java-mode go-mode)
+  :hook (((c-mode c++-mode python-mode rust-mode js-mode typescript-mode java-mode go-mode)
           . lsp-deferred))
   
   :config
@@ -374,19 +566,12 @@
   ;; 性能优化
   (setq lsp-enable-symbol-highlighting nil)
   (setq lsp-enable-on-type-formatting nil)
-  (setq lsp-enable-code-action-on-save t)  ; 启用代码操作（如组织导入）
+  (setq lsp-enable-code-action-on-save nil)  ; 保存时不隐式改动代码
   (setq lsp-enable-snippet t)  ; 启用代码片段支持
 
   
-    ;; 修复关键：添加 Rust 语言服务器配置
-  (lsp-register-client
-   (make-lsp-client :new-connection (lsp-stdio-connection "rust-analyzer")
-                    :major-modes '(rust-mode)
-                    :server-id 'rust-analyzer))
-
-  
   ;; 诊断显示 - 使用 flycheck 而不是 lsp-ui
-  (setq lsp-diagnostic-provider :none)  ; 不使用 lsp 的诊断，使用 flycheck
+  (setq lsp-diagnostics-provider :flycheck)  ; 通过 Flycheck 显示 LSP 诊断
   (setq lsp-enable-file-watchers nil)
   
   ;; UI 配置
@@ -398,12 +583,12 @@
   (setq lsp-format-on-save nil)  ; 默认不格式化，由各语言配置决定
   
   ;; 启用 LSP 支持的补全
-  (setq lsp-completion-provider :none)  ; 使用 Emacs 的 completion-at-point-functions
+  (setq lsp-completion-provider :capf)  ; 使用 Emacs 的 completion-at-point-functions
   (setq lsp-enable-completion t)
   (setq lsp-enable-indentation t)
   
   ;; 修复 LSP 与 company-mode 的集成
-  (setq lsp-completion-enable-additional-text-edit nil)
+  (setq lsp-completion-enable-additional-text-edit t)
   (setq lsp-completion-enable-snippet t))
 
 ;; lsp-ui - lsp-mode 的 UI 扩展
@@ -426,9 +611,10 @@
 ;; 公司模式（自动补全）
 (use-package company
   :hook (after-init . global-company-mode)
+  :bind ("C-c TAB" . company-complete)
   :config
-  (setq company-minimum-prefix-length 1)
-  (setq company-idle-delay 0.1)
+  (setq company-minimum-prefix-length 2)
+  (setq company-idle-delay 0.25)
   (setq company-tooltip-limit 10)
   (setq company-selection-wrap-around t)
   
@@ -470,9 +656,7 @@
 (use-package lsp-pyright
   :ensure t
   :custom (lsp-pyright-langserver-command "pyright") ;; or basedpyright
-  :hook (python-mode . (lambda ()
-                          (require 'lsp-pyright)
-                          (lsp))))  ; or lsp-deferred
+  :hook (python-mode . (lambda () (require 'lsp-pyright))))
 
 ;; 虚拟环境管理
 (use-package pyvenv
@@ -480,13 +664,15 @@
   :hook (python-mode . pyvenv-mode)
   :config
   (setq pyvenv-mode-line-indicator '(pyvenv-virtual-env-name (" [venv:" pyvenv-virtual-env-name "] ")))
-  :bind ("C-c v" . pyvenv-workon))
+  :bind ("C-c p v" . pyvenv-workon))
 
 ;; 代码格式化
 (use-package blacken
   :ensure t
   :after python
-  :hook (python-mode . blacken-mode)
+  :hook (python-mode . (lambda ()
+                          (when (executable-find (if (boundp 'blacken-executable) blacken-executable "black"))
+                            (blacken-mode 1))))
   :config
   (setq blacken-line-length 88))
 
@@ -532,7 +718,7 @@
 ;; JavaScript/TypeScript 配置
 (use-package typescript-mode
   :ensure t
-  :mode ("\\.tsx?\\'" "\\.jsx?\\'")
+  :mode "\\.ts\\'"
   :hook (typescript-mode . (lambda ()
                             (setq indent-tabs-mode nil
                                   tab-width 2
@@ -596,28 +782,7 @@
 (global-set-key (kbd "C-c l h") #'lsp-ui-doc-glance)
 (global-set-key (kbd "C-c l s") #'lsp-signature-help)
 
-;; ========== 代码格式化函数 ==========
-(defun my/lsp-format-buffer ()
-  "Format buffer using LSP when saving."
-  (when (and (lsp-mode) (lsp-feature? "format"))
-    (lsp-format-buffer)))
-
-(defun my/lsp-organize-imports ()
-  "Organize imports using LSP."
-  (when (and (lsp-mode) (lsp-feature? "organizeImports"))
-    (lsp-organize-imports)))
-
-;; 按语言模式添加保存钩子
-(dolist (mode '(python-mode rust-mode c-mode c++-mode js-mode typescript-mode go-mode))
-  (add-hook mode (lambda ()
-                  (add-hook 'before-save-hook #'my/lsp-format-buffer nil t)
-                  (add-hook 'before-save-hook #'my/lsp-organize-imports nil t))))
-
-;; Python 使用 black
-(add-hook 'python-mode-hook
-          (lambda ()
-            (remove-hook 'before-save-hook #'my/lsp-format-buffer t)
-            (add-hook 'before-save-hook #'blacken-buffer nil t)))
+;; 各语言格式化单独配置，避免多个格式化器在保存时冲突。
 
 
 
@@ -631,157 +796,159 @@
 (setq lsp-warn-no-matched-clients nil)  ; 禁用"没有匹配的LSP客户端"警告
 (setq lsp-log-io nil)                   ; 不记录LSP IO
 (setq lsp-print-io nil)                 ; 不打印LSP IO
-(setq warning-minimum-level :error)     ; 只显示错误级别以上的警告
+;; 使用 Emacs 默认警告级别，便于发现配置问题。
+;; (setq warning-minimum-level :error)     ; 只显示错误级别以上的警告
 
-;; 3. 针对 ef-themes 的警告，通过设置变量来避免
-(setq ef-themes-mixed-fonts nil)       ; 明确设置这些变量
-(setq ef-themes-headings nil)
+;; ef-themes 2 使用 modus-themes 的共享设置，上方已在加载主题前配置。
 
 ;; 4. 禁止显示警告缓冲区
-(setq warning-minimum-log-level :error) ; 日志中只记录错误
-(setq display-warning-minimum-level :error) ; 只显示错误以上的警告
-(setq byte-compile-warnings nil)        ; 禁止字节编译警告
+;; (setq warning-minimum-log-level :error) ; 日志中只记录错误
+;; (setq display-warning-minimum-level :error) ; 只显示错误以上的警告
+;; (setq byte-compile-warnings nil)        ; 禁止字节编译警告
 
 
-;; Dired window 设置
-;; 通用版本，支持任意窗口布局
-(defun dired-open-in-best-window ()
-  "在最佳窗口打开文件，支持任何窗口分割布局（修改后：无合适窗口时强制右侧分割）"
+;; Dired 和目录导航
+(defun my/dired-directory (directory)
+  "在右侧显示 DIRECTORY，空间不足时复用当前窗口。"
+  (let* ((buffer (dired-noselect directory))
+         (window (or (get-buffer-window buffer (selected-frame))
+                     (display-buffer-in-side-window
+                      buffer '((side . right) (slot . 0) (window-width . 0.4))))))
+    (if (window-live-p window)
+        (select-window window)
+      (switch-to-buffer buffer))))
+
+(defun my/dired-open-directory (directory)
+  "选择任意 DIRECTORY 并在右侧打开。"
+  (interactive (list (read-directory-name "打开目录: " default-directory nil t)))
+  (my/dired-directory directory))
+
+(defun my/dired-project-root ()
+  "在右侧打开当前 Projectile 项目根目录。"
   (interactive)
-  (let* ((file (dired-get-file-for-visit))
-         (current (selected-window))
-         (window-list (window-list))
-         (dired-windows nil)
-         (non-dired-windows nil)
-         target-window
-         (preferred-window-name "study2"))
-    ;; 收集窗口信息
-    (dolist (win window-list)
-      (unless (eq win current)
-        (if (with-selected-window win
-              (derived-mode-p 'dired-mode))
-            (push win dired-windows)
-          (push win non-dired-windows))))
-    ;; 策略优先级：1. 按名称找窗口
-    (setq target-window
-          (cl-find-if (lambda (win)
-                        (string-match preferred-window-name
-                                     (buffer-name (window-buffer win))))
-                      window-list))
-    ;; 2. 右侧窗口（非 Dired）
-    (when (not target-window)
-      (setq target-window (window-in-direction 'right))
-      (when (and target-window
-                 (with-selected-window target-window
-                   (derived-mode-p 'dired-mode)))
-        (setq target-window nil)))
-    ;; 3. 左侧窗口（非 Dired）
-    (when (not target-window)
-      (setq target-window (window-in-direction 'left))
-      (when (and target-window
-                 (with-selected-window target-window
-                   (derived-mode-p 'dired-mode)))
-        (setq target-window nil)))
-    ;; 4. 上方窗口（非 Dired）
-    (when (not target-window)
-      (setq target-window (window-in-direction 'above))
-      (when (and target-window
-                 (with-selected-window target-window
-                   (derived-mode-p 'dired-mode)))
-        (setq target-window nil)))
-    ;; 5. 下方窗口（非 Dired）
-    (when (not target-window)
-      (setq target-window (window-in-direction 'below))
-      (when (and target-window
-                 (with-selected-window target-window
-                   (derived-mode-p 'dired-mode)))
-        (setq target-window nil)))
-    ;; 6. 任何非 Dired 窗口
-    (when (not target-window)
-      (setq target-window (car non-dired-windows)))
-    ;; 执行打开操作
-    (if target-window
-        (progn
-          (select-window target-window)
-          (find-file file)
-          (select-window current))
-      ;; 没有合适窗口 → 强制右侧分割（与 C-c 3 逻辑一致）
-      ;; 6. 没有合适窗口时：强制执行 "右侧分割" 且比例为 60% (左) / 40% (右)
-      ;; 布局目标：[ 文件/内容 (60%) | Dired (40%) ]
-      (progn
-	;; 1. 分割窗口 (左侧)
-	;; 计算左边窗口的大小 (60%)
-	(let* ((content-width (floor (* (frame-width) 0.6)))
-               ;; 注意：split-window-horizontally 传入正值，表示在左边切出这么大一块
-               ;; 传入负值表示在右边切出
-               (split-result (split-window-horizontally content-width)))
+  (let ((root (projectile-project-root)))
+    (unless root (user-error "当前目录不属于 Projectile 项目"))
+    (my/dired-directory root)))
 
-	  ;; 2. 打开文件
-	  ;; 分割后，光标焦点默认在【左边】的新窗口
-	  ;; 直接在当前窗口（左边）打开选中的文件
-	  (find-file file)
+(defun my/dired-promote-preview (&rest _)
+  "编辑预览时将它保留为普通文件标签。"
+  (when my/dired-preview-buffer
+    (setq my/dired-preview-buffer nil)
+    (remove-hook 'after-change-functions #'my/dired-promote-preview t)
+    (when (fboundp 'centaur-tabs-buffer-update-groups)
+      (centaur-tabs-buffer-update-groups))))
 
-	  ;; 3. 处理光标位置 (可选)
-	  ;; 如果你希望打开后光标留在【右边】的 Dired 窗口，解开下面这行注释
-	  ;; (other-window 1)
+(defun my/dired-fit-window (window)
+  "根据目录内容调整标记的下方 Dired WINDOW 的高度。"
+  (when (and (window-live-p window)
+             (window-parameter window 'my-dired-auto-fit)
+             (with-current-buffer (window-buffer window) (derived-mode-p 'dired-mode)))
+    (let* ((frame-height (frame-height (window-frame window)))
+           (maximum (max 6 (floor (* frame-height 0.4)))))
+      (condition-case nil
+          (let ((fit-window-to-buffer-horizontally nil))
+            (fit-window-to-buffer window maximum 6))
+        (error nil)))))
 
-	  ;; 如果希望光标留在【左边】看文件，保持下面这行注释掉 (保持默认)
-	  ;; (other-window -1)
-	  ))
+(defun my/dired-fit-after-read ()
+  "刷新目录后调整使用自动高度的窗口。"
+  (dolist (window (get-buffer-window-list (current-buffer) nil t))
+    (my/dired-fit-window window)))
+(add-hook 'dired-after-readin-hook #'my/dired-fit-after-read)
 
-;; --- 替换结束 ---
-      )))
+(defun my/dired-open-file (preview)
+  "在代码窗口打开文件；PREVIEW 非空时只临时查看新文件。"
+  (let ((file (dired-get-file-for-visit))
+        (origin (selected-window)))
+    (if (file-directory-p file)
+        (progn (dired-find-file) (my/dired-fit-window (selected-window)))
+      (let* ((target (or (cl-find-if
+                          (lambda (window)
+                            (and (not (eq window origin))
+                                 (not (window-dedicated-p window))
+                                 (not (with-current-buffer (window-buffer window)
+                                        (derived-mode-p 'dired-mode)))))
+                          (window-list))
+                         (condition-case nil
+                             (let* ((height (window-total-height origin))
+                                    (lower (split-window-below (- (max 1 (floor (* height 0.4)))))))
+                               (set-window-buffer lower (window-buffer origin))
+                               (set-window-parameter lower 'my-dired-auto-fit t)
+                               (my/dired-fit-window lower)
+                               (select-window lower)
+                               origin)
+                           (error nil))))
+             (existing (get-file-buffer file)))
+        (unless target (user-error "没有可用的代码窗口；请扩大窗口后重试"))
+        (let ((buffer (find-file-noselect file)))
+          (with-current-buffer buffer
+            (cond
+             ((not preview)
+              (setq my/dired-preview-buffer nil)
+              (remove-hook 'after-change-functions #'my/dired-promote-preview t))
+             ((not existing)
+              (setq my/dired-preview-buffer t)
+              (add-hook 'after-change-functions #'my/dired-promote-preview nil t))))
+          (set-window-buffer target buffer)
+          (when (fboundp 'centaur-tabs-buffer-update-groups)
+            (with-selected-window target (centaur-tabs-buffer-update-groups))))))))
 
-(define-key dired-mode-map (kbd "C-c o") 'dired-open-in-best-window)
+(defun my/dired-preview-file ()
+  "在代码窗口临时预览文件，保留目录窗口。"
+  (interactive)
+  (my/dired-open-file t))
 
+(defun dired-open-in-best-window ()
+  "在代码窗口打开文件并将其保留为标签。"
+  (interactive)
+  (my/dired-open-file nil))
+
+(define-key dired-mode-map (kbd "RET") #'my/dired-preview-file)
+(define-key dired-mode-map (kbd "<return>") #'my/dired-preview-file)
+(define-key dired-mode-map (kbd "C-o") #'dired-open-in-best-window)
+(define-key dired-mode-map (kbd "C-c o") #'dired-open-in-best-window)
+;; F 新建空文件；+ 继续用于新建目录。
+(define-key dired-mode-map (kbd "F") #'dired-create-empty-file)
 
 (defun switch-to-dired-buffer ()
-  "切换到当前目录的 Dired 缓冲区。如果不存在，则打开当前目录的 Dired。"
+  "打开当前目录的 Dired。"
   (interactive)
-  (let* ((current-dir default-directory)
-         (dired-buffer (cl-loop for buf in (buffer-list)
-                                when (with-current-buffer buf
-                                       (and (derived-mode-p 'dired-mode)
-                                            (equal default-directory current-dir)))
-                                return buf)))
-    (if dired-buffer
-        (switch-to-buffer dired-buffer)
-      (dired current-dir))))
+  (dired default-directory))
 
-;; 工具函数：计算窗口高度/宽度的 30%
-(defun window-size-30-percent (vertical-p)
-  "返回当前帧高度或宽度的 30%，用于窗口分割。
-VERTICAL-P 为 t 表示垂直分割（上下），否则为水平分割（左右）。"
-  (floor (* (if vertical-p
-                (frame-height)
-              (frame-width))
-            0.4)))
+(defun my/split-window-dired (side)
+  "在当前窗口的 SIDE 分屏显示当前目录，焦点留在原窗口。"
+  (let* ((directory default-directory)
+         (size (if (eq side 'below) (window-total-height) (window-total-width)))
+         (amount (max 1 (floor (* size 0.4))))
+         (window (condition-case nil
+                     (if (eq side 'below)
+                         (split-window-below (- amount))
+                       (split-window-right (- amount)))
+                   (error nil))))
+    (unless window (user-error "当前窗口太小，无法分屏显示目录"))
+    (set-window-buffer window (dired-noselect directory))
+    (when (eq side 'below)
+      (set-window-parameter window 'my-dired-auto-fit t)
+      (my/dired-fit-window window))))
 
-;; 1. 上下分割：下方为 Dired（30% 高度）
-;; 效果：光标保留在上方内容窗口
 (defun split-window-below-and-switch-to-dired ()
-  "垂直分割窗口（上下布局），下方窗口为 Dired（占 30% 高度）。光标保留在上方。"
+  "在下方分屏显示当前目录。"
   (interactive)
-  (let ((height-30 (window-size-30-percent t)))
-    (split-window-below (- height-30))
-    (other-window 1)          ; 跳到下方新窗口
-    (switch-to-dired-buffer)  ; 打开 Dired
-    (other-window -1)))       ; ✅ 关键：跳回上一个窗口（上方内容区）
+  (my/split-window-dired 'below))
 
-;; 2. 左右分割：右侧为 Dired（30% 宽度）
-;; 效果：光标保留在左侧内容窗口
 (defun split-window-right-and-switch-to-dired ()
-  "水平分割窗口（左右布局），右侧窗口为 Dired（占 30% 宽度）。光标保留在左侧。"
+  "在右侧分屏显示当前目录。"
   (interactive)
-  (let ((width-30 (window-size-30-percent nil)))
-    (split-window-right (- width-30)) ; 分割出右侧新窗口 (焦点仍在左侧)
-    (other-window 1)          ; ✅ 跳到右侧新窗口 (去放 Dired)
-    (switch-to-dired-buffer)  ; 打开 Dired
-    (other-window -1)))       ; ✅ 关键：跳回上一个窗口 (左侧内容区)
+  (my/split-window-dired 'right))
 
-;; 绑定快捷键
 (global-set-key (kbd "C-c 2") #'split-window-below-and-switch-to-dired)
 (global-set-key (kbd "C-c 3") #'split-window-right-and-switch-to-dired)
+;; 选择目录进入 Dired；选择文件打开文件内容。
+(global-set-key (kbd "C-x C-d") #'find-file)
+(global-set-key (kbd "C-c d d") #'my/dired-open-directory)
+(global-set-key (kbd "C-c d p") #'my/dired-project-root)
+(global-set-key (kbd "C-c d b") #'bookmark-jump)
+
 ;; eshell split
 (defun my/eshell-always-right ()
   "总是在右侧新窗口打开 eshell。"

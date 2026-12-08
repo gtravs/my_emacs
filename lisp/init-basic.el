@@ -4,6 +4,13 @@
 ;; 这个文件为基本配置
 ;;; Code:
 ;; 基础设置
+;; macOS 上仅为 Emacs 本机编译指定兼容的最低系统版本，
+;; 不改变 shell 中 gcc/clang 的目标版本。
+(when (and (eq system-type 'darwin) (>= emacs-major-version 31)
+           (fboundp 'native-comp-available-p) (native-comp-available-p))
+  (require 'comp)
+  (add-to-list 'native-comp-driver-options "-mmacosx-version-min=15.0"))
+
 ;; 开启 Repeat Mode，减少连续按键的修饰键 (比如 C-x ^ ^ ^)
 (repeat-mode 1)
 (setq confirm-kill-emacs #'yes-or-no-p)   ; 在关闭 Emacs 前询问是否确认关闭，防止误触
@@ -13,7 +20,20 @@
 (global-auto-revert-mode t)         ; 当另一程序修改了文件时，让 Emacs 及时刷新 Buffer
 (delete-selection-mode t)          ; 选中文本后输入文本会替换文本（更符合我们习惯了的其它编辑器的逻辑）
 (setq inhibit-startup-message t)       ; 关闭启动 Emacs 时的欢迎界面
-(setq make-backup-files nil)         ; 关闭文件自动备份
+;; 自动保存和版本化备份集中存放，避免污染项目目录。
+(let ((backup-dir (expand-file-name "var/backups/" user-emacs-directory))
+      (autosave-dir (expand-file-name "var/auto-save/" user-emacs-directory)))
+  (make-directory backup-dir t)
+  (make-directory autosave-dir t)
+  (setq backup-directory-alist `(("." . ,backup-dir))
+        auto-save-file-name-transforms `((".*" ,autosave-dir t))
+        make-backup-files t
+        version-control t
+        kept-new-versions 10
+        kept-old-versions 2
+        delete-old-versions t
+        auto-save-default t
+        create-lockfiles t))
 (add-hook 'prog-mode-hook #'hs-minor-mode)  ; 编程模式下，可以折叠代码块
 (global-display-line-numbers-mode 1)     ; 在 Window 显示行号
 (tool-bar-mode -1)              ; （熟练后可选）关闭 Tool bar
@@ -49,10 +69,8 @@
 (add-hook 'minibuffer-setup-hook #'my/minibuffer-setup-hook)
 (add-hook 'minibuffer-exit-hook #'my/minibuffer-exit-hook)
 
-;; 文件操作优化：禁用文件锁定和备份，这些在 macOS 上有时会引起延迟
-(setq create-lockfiles nil)         ; 禁用文件锁定
-(setq make-backup-files nil)        ; 禁用备份文件（您已设置）
-(setq auto-save-default nil)         ; 禁用自动保存（您已设置）
+;; 文件保护
+;; 文件锁、备份和自动保存在上方统一配置。
 
 
 
@@ -125,78 +143,18 @@
 (global-set-key (kbd "C-c v") 'my-shrink-window-repeat)
 
 (defun my-ultimate-kill-buffer-and-window ()
-  "智能关闭当前缓冲区和窗口：
-- 若是 Treemacs 缓冲区：彻底清除所有状态（内存 + 文件），下次打开可重新选目录；
-- 若关联后台进程，先杀死；
-- 若缓冲区已修改且可写，询问是否保存（y/n/c）；
-- 否则直接关闭；
-- 最后关闭当前窗口（如果不是唯一窗口）。"
+  "安全关闭当前缓冲区；成功后关闭当前窗口。"
   (interactive)
+  (let ((buffer (current-buffer))
+        (window (selected-window)))
+    ;; `kill-buffer' 自行询问未保存内容和关联进程；取消时保留窗口。
+    (when (kill-buffer buffer)
+      (when (and (window-live-p window) (not (one-window-p t)))
+        (delete-window window)))))
 
-  ;; ✅ 关键修复：Treemacs 缓冲区 → 清除内存状态 + 删除文件
-  (when (and (boundp 'treemacs--buffer)
-             (buffer-live-p treemacs--buffer)
-             (eq (current-buffer) treemacs--buffer))
-    ;; 1. 清除所有 Treemacs 内存状态变量
-    (setq treemacs--last-project nil
-          treemacs--project nil
-          treemacs--root nil
-          treemacs--current-project nil)
-    
-    ;; 2. 删除持久化状态文件
-    (let ((persist-file (or (bound-and-true-p treemacs-persist-file)
-                            (expand-file-name "treemacs" user-emacs-directory))))
-      (when (file-exists-p persist-file)
-        (ignore-errors (delete-file persist-file))
-        (message "✅ Treemacs 状态已彻底清除（内存 + 文件）")
-        (sit-for 1))
-      (message "ℹ️ Treemacs 无状态文件，已直接关闭")
-      (sit-for 0.5))
-    
-    ;; 3. 关闭 Treemacs 缓冲区和窗口
-    (kill-buffer treemacs--buffer)
-    (unless (one-window-p)
-      (delete-window))
-    
-    (cl-return-from my-ultimate-kill-buffer-and-window))
-
-  ;; === 普通缓冲区逻辑 ===
-  (let* ((current-buf (current-buffer))
-         (process (get-buffer-process current-buf))
-         (file-name (buffer-file-name current-buf))
-         (buffer-name (buffer-name current-buf))
-         (can-write (and file-name
-                         (file-writable-p file-name)
-                         (not buffer-read-only))))
-
-    ;; 杀死进程
-    (when (and process (process-live-p process))
-      (message "正在停止关联的进程: %s" (process-name process))
-      (kill-process process))
-
-    ;; 询问保存
-    (cond
-     ((and (buffer-modified-p) can-write)
-      (let ((response (read-char-choice
-                       (format "缓冲区 ‘%s’ 已修改。是否保存？(y/n/c) " buffer-name)
-                       '(?y ?n ?c))))
-        (pcase response
-          (?y (save-buffer))
-          (?n (set-buffer-modified-p nil))
-          (?c (message "操作已取消")
-              (cl-return-from my-ultimate-kill-buffer-and-window nil)))))
-     (t (set-buffer-modified-p nil)))
-
-    ;; 关闭缓冲区
-    (kill-buffer current-buf)
-
-    ;; 关闭窗口
-    (unless (one-window-p)
-      (delete-window))))
-
-;; 绑定快捷键（使用安全的 C-c q 避免冲突）
-(global-set-key (kbd "C-q") 'my-ultimate-kill-buffer-and-window)
-
+;; 保留原有习惯，也提供不覆盖标准 C-q 的按键。
+(global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
+(global-set-key (kbd "C-c q") #'my-ultimate-kill-buffer-and-window)
 
 ;;; M-! 异步 shell 
 
@@ -242,8 +200,7 @@
     (if (and buf (get-buffer-window buf 'visible))
         ;; 如果 eshell 缓冲区在当前某个窗口可见，则隐藏它
         (progn
-          (setq my-eshell-previous-window-config (current-window-configuration))
-          (delete-window (get-buffer-window buf))
+          (quit-window nil (get-buffer-window buf))
           (message "Eshell hidden."))
       ;; 如果 eshell 缓冲区不可见（或不存在），则显示它
       (unless (and buf (buffer-live-p buf))
@@ -343,12 +300,31 @@
 ;; 启用ido模式
 ;;(ido-mode 1)
 ;; 将C-tab绑定到ido-switch-buffer
-;; (global-set-key (kbd "C-<tab>") 'ido-switch-buffer)
+;;(global-set-key (kbd "C-<tab>") 'ido-switch-buffer)
 
 (global-set-key (kbd "C-<tab>") 'ivy-switch-buffer)
 
 ;; compile 快捷键
 (global-set-key (kbd "C-c c") 'compile)
 
-;;; init-basic.el end
+;; 告诉 Emacs 启用系统剪贴板支持
+(setq x-select-enable-clipboard t)
+;; 将 M-w 重新定义为同时复制到 Emacs 内部环和系统剪贴板
+
+;; 图形界面下，确保剪贴板同步开启
+(when (display-graphic-p)
+  (setq x-select-enable-clipboard t))
+
+;; 终端模式下，通过 advice 机制增强 M-w 的功能
+(defun my/kill-ring-save (orig-fun beg end &optional region)
+  (unless (display-graphic-p)
+    (let ((inhibit-message t))
+      (shell-command-on-region beg end "pbcopy"))) ; 使用 pbcopy
+  (funcall orig-fun beg end region))
+
+
+(advice-add 'kill-ring-save :around #'my/kill-ring-save)
+
+
+;;; Init-basic.el end
 (provide 'init-basic)
