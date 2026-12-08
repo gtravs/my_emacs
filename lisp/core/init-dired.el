@@ -3,7 +3,8 @@
 ;;; Commentary:
 
 ;; 交互约定：
-;;   RET      在“代码窗口”临时预览文件（右侧/下方），目录窗口保持不动
+;;   RET      在“代码窗口”临时预览文件，目录窗口保持不动；
+;;            没有其他窗口时就地打开，绝不自动创建 C-c 2 式下方分屏
 ;;   C-o      在代码窗口打开文件并固定为标签（不再是临时预览）
 ;;   C-x C-d  选择目录（而不是查看目录内容）
 ;;   C-c 2/3  在当前窗口下方/右侧分屏打开当前目录
@@ -86,7 +87,9 @@
 ;; 打开文件：优先复用已有代码窗口
 ;; ===========================================================================
 (defun my/dired-open-file (preview)
-  "在代码窗口打开文件；PREVIEW 非空时只临时查看新文件。"
+  "在代码窗口打开文件；PREVIEW 非空时只临时查看新文件。
+只复用已有窗口，绝不自动创建 C-c 2 式的下方分屏（GUI 与终端一致）：
+没有其他可用窗口时，直接在当前窗口打开。"
   (let ((file (dired-get-file-for-visit))
         (origin (selected-window)))
     (if (file-directory-p file)
@@ -98,17 +101,8 @@
                                  (not (with-current-buffer (window-buffer window)
                                         (derived-mode-p 'dired-mode)))))
                           (window-list))
-                         (condition-case nil
-                             (let* ((height (window-total-height origin))
-                                    (lower (split-window-below (- (max 1 (floor (* height 0.4)))))))
-                               (set-window-buffer lower (window-buffer origin))
-                               (set-window-parameter lower 'my-dired-auto-fit t)
-                               (my/dired-fit-window lower)
-                               (select-window lower)
-                               origin)
-                           (error nil))))
+                         origin))
              (existing (get-file-buffer file)))
-        (unless target (user-error "没有可用的代码窗口；请扩大窗口后重试"))
         (let ((buffer (find-file-noselect file)))
           (with-current-buffer buffer
             (cond
