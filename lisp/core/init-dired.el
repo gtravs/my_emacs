@@ -5,7 +5,7 @@
 ;; 交互约定：
 ;;   RET      复用已有代码窗口直接打开文件并生成标签；
 ;;            没有其他窗口时就地打开，不自动创建 C-c 2 式下方分屏
-;;   C-o      在另一个新窗口打开文件（保留当前 Dired），并生成标签
+;;   C-o      复用代码窗口打开文件，标签栏多一个文件缓冲区（不新开窗口）
 ;;   C-o      在代码窗口打开文件并固定为标签（不再是临时预览）
 ;;   C-x C-d  选择目录（而不是查看目录内容）
 ;;   C-c 2/3  在当前窗口下方/右侧分屏打开当前目录
@@ -87,8 +87,9 @@
 ;; ===========================================================================
 ;; 打开文件：优先复用已有代码窗口
 ;; ===========================================================================
-(defun my/dired-open-file (preview)
+(defun my/dired-open-file (preview &optional keep-old-tab)
   "在代码窗口打开文件；PREVIEW 非空时只临时查看新文件。
+KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让出标签位（RET 用）。
 只复用已有窗口，绝不自动创建 C-c 2 式的下方分屏（GUI 与终端一致）：
 没有其他可用窗口时，直接在当前窗口打开。"
   (let ((file (dired-get-file-for-visit))
@@ -118,7 +119,8 @@
             (set-window-buffer target buffer)
             ;; 回车是“复用窗口”：让原来的文件让出标签位（缓冲区保留，不丢内容），
             ;; 有未保存修改、或在其他窗口仍可见时不动它。
-            (when (and (not (eq previous buffer))
+            (when (and (not keep-old-tab)
+                       (not (eq previous buffer))
                        (buffer-live-p previous)
                        (buffer-file-name previous)
                        (not (buffer-modified-p previous))
@@ -139,6 +141,12 @@
   "复用已有代码窗口打开文件（C-o 之外的回车走这里）。"
   (interactive)
   (my/dired-open-file nil))
+
+(defun my/dired-open-add-tab ()
+  "复用代码窗口打开文件，并在标签栏多保留一个文件缓冲区（C-o 用）。
+不会新开窗口，也不会让原文件的标签消失。"
+  (interactive)
+  (my/dired-open-file nil t))
 
 (defun my/dired-open-in-new-window ()
   "在另一个新窗口打开当前文件；供 C-o 使用，保留当前 Dired 窗口。
@@ -178,8 +186,8 @@
 ;; RET 复用已有代码窗口（不新开窗口）；C-o 才在另一个窗口打开。
 (define-key dired-mode-map (kbd "RET") #'dired-open-in-best-window)
 (define-key dired-mode-map (kbd "<return>") #'dired-open-in-best-window)
-(define-key dired-mode-map (kbd "C-o") #'my/dired-open-in-new-window)
-(define-key dired-mode-map (kbd "C-c o") #'my/dired-open-in-new-window)
+(define-key dired-mode-map (kbd "C-o") #'my/dired-open-add-tab)
+(define-key dired-mode-map (kbd "C-c o") #'my/dired-open-add-tab)
 ;; F 新建空文件；+ 继续用于新建目录。
 (define-key dired-mode-map (kbd "F") #'dired-create-empty-file)
 
