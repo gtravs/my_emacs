@@ -160,6 +160,14 @@ Codex 的 `C-c a c` 保持原样（需要本机安装 codex）。
 - LSP 缓冲区自动关闭 Flycheck / Company：补全由 lsp-bridge 的 acm 接管，
   诊断由 lsp-bridge 自己渲染，避免同一份工作做两遍。
 
+如果仍然觉得卡顿，用 Emacs 自带分析器定位：
+
+1. `M-x profiler-start RET cpu RET`
+2. 复现卡顿约 10 秒
+3. `M-x profiler-report`
+
+报告里占用最高的几项就是瓶颈；把它发给我可以继续针对性优化。
+
 ## 排错
 
 | 现象 | 处理 |
