@@ -1,95 +1,83 @@
-;;; init-completion.el --- 补全与候选：Ivy / Company / YASnippet -*- lexical-binding: t -*-
+;;; init-completion.el --- 补全与候选：Vertico / Consult / Company / YASnippet -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
 ;; 两套补全各司其职：
-;;   - minibuffer 候选（M-x、找文件、切换缓冲区）→ Ivy 系列
+;;   - minibuffer 候选（M-x、找文件、切换缓冲区）→ Vertico + Consult
 ;;   - 缓冲区内的代码补全 → lsp-bridge 的 acm（见 init-lsp.el）；
 ;;     没有 LSP 的模式仍由 Company 负责。
 ;;
-;; 颜色相关的 face 统一放在 lisp/local/custom.el，避免与主题互相覆盖。
+;; 候选界面复用当前主题，无须图形子窗口。
 
 ;;; Code:
 
 ;; ===========================================================================
-;; Ivy：minibuffer 补全框架
+;; 底部候选列表：终端与图形界面使用相同交互
 ;; ===========================================================================
-(use-package ivy
-  :ensure t
-  :config
-  (setq ivy-use-virtual-buffers t
-        enable-recursive-minibuffers t
-        ivy-re-builders-alist '((t . ivy--regex-ignore-order))
-        ivy-initial-inputs-alist nil
-        ivy-height 15
-        ivy-count-format "(%d/%d) ")
-  (ivy-mode 1))
+;; 支持在已有会话中重载：关闭先前启用的 Ivy 前端及其命令重映射。
+(dolist (mode '(counsel-mode ivy-mode ivy-rich-mode all-the-icons-ivy-rich-mode ivy-posframe-mode))
+  (when (and (fboundp mode) (boundp mode) (symbol-value mode))
+    (funcall mode -1)))
 
-;; ===========================================================================
-;; Counsel / Swiper：Ivy 之上的命令与搜索
-;; ===========================================================================
-(use-package counsel
+(use-package vertico
   :ensure t
-  :after ivy
-  :config
-  (global-set-key (kbd "M-x") #'counsel-M-x)
-  (setq counsel-find-file-ignore-regexp "\\(?:^[#.]\\)\\|\\(?:[#~]$\\)\\|\\(?:^Icon?\\)"))
-
-(use-package swiper
-  :ensure t
-  :bind (("C-s" . swiper)
-         ("C-r" . swiper-backward))
-  :config
-  (setq swiper-action-recenter t
-        swiper-include-line-number-in-search t))
-
-;; ===========================================================================
-;; Ivy 的视觉增强
-;; ===========================================================================
-(use-package ivy-rich
-  :ensure t
-  :after (ivy all-the-icons)
+  :demand t
   :init
-  (ivy-rich-mode 1)
-  :config
-  (setq ivy-rich-display-transformers-list
-        '(ivy-switch-buffer
-          (:columns
-           ((all-the-icons-ivy-rich-buffer-icon)
-            (ivy-rich-candidate (:width 0.3))
-            (ivy-rich-switch-buffer-project (:width 0.2 :face success))
-            (ivy-rich-switch-buffer-path (:width 0.4 :face font-lock-comment-face))
-            (ivy-rich-switch-buffer-size (:width 7 :face font-lock-constant-face))
-            (ivy-rich-switch-buffer-mode (:width 0.12 :face font-lock-type-face))
-            (ivy-rich-switch-buffer-indicator (:width 0.1 :face error)))
-           :predicate
-           (lambda (cand) (get-buffer cand)))
-          counsel-M-x
-          (:columns
-           ((all-the-icons-ivy-rich-function-icon)
-            (ivy-rich-candidate (:width 0.4))
-            (ivy-rich-counsel-function-docstring (:width 0.6 :face font-lock-doc-face)))
-           :predicate
-           (lambda (cand) (fboundp (intern cand))))))
-  (setq ivy-rich-project-root-cache-mode t
-        ivy-rich-path-style 'abbrev))
+  (setq vertico-count 9
+        vertico-resize t
+        vertico-cycle t
+        enable-recursive-minibuffers t)
+  :config (vertico-mode 1))
 
-(use-package all-the-icons-ivy-rich
+(use-package orderless
   :ensure t
-  :after (ivy-rich all-the-icons)
+  :demand t
   :init
-  (all-the-icons-ivy-rich-mode 1)
-  :config
-  (setq all-the-icons-ivy-rich-icon-size 1.0))
+  (setq completion-styles '(orderless basic)
+        completion-category-defaults nil
+        completion-category-overrides '((file (styles partial-completion basic)))))
 
 (use-package marginalia
   :ensure t
-  :after ivy
+  :demand t
+  :config (marginalia-mode 1))
+
+;; GUI Emacs 的 PATH 不一定包含终端里可用的 ripgrep。
+(defcustom my/ripgrep-fallback-paths
+  '("/opt/homebrew/bin/rg" "/usr/local/bin/rg" "~/.local/bin/rg"
+    "~/.cargo/bin/rg"
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/rg")
+  "在 Emacs 的 PATH 找不到 rg 时，依次检查的可执行文件。"
+  :type '(repeat file) :group 'external)
+
+(defun my/consult-ripgrep (arg)
+  "搜索项目；需要时使用已安装的 rg。前缀 ARG 用于选择搜索位置。"
+  (interactive "P")
+  (let* ((rg (or (executable-find "rg")
+                 (seq-find #'file-executable-p
+                           (mapcar #'expand-file-name my/ripgrep-fallback-paths))))
+         (directory (and rg (file-name-directory rg))))
+    (unless rg
+      (user-error "找不到 ripgrep (rg)：请安装 ripgrep，或在 my/ripgrep-fallback-paths 中添加路径"))
+    ;; Consult 会通过子进程和 shell 调用 rg；两者都需要该路径。
+    (let ((exec-path (cons directory exec-path))
+          (process-environment (copy-sequence process-environment)))
+      (setenv "PATH" (concat directory path-separator (or (getenv "PATH") "")))
+      (consult-ripgrep arg))))
+
+(use-package consult
+  :ensure t
+  :demand t
+  :bind (("C-s" . consult-line)
+         ("C-x b" . consult-buffer)
+         ("C-<tab>" . consult-buffer)
+         ("M-y" . consult-yank-pop)
+         ("C-c s p" . my/consult-ripgrep))
   :init
-  (marginalia-mode 1)
-  :config
-  (setq marginalia-annotators
-        '(marginalia-annotators-heavy marginalia-annotators-light nil)))
+  ;; M-x 和 C-x C-f 使用 Emacs 原生命令，由 Vertico 展示候选。
+  (global-set-key (kbd "M-x") #'execute-extended-command)
+  (global-set-key (kbd "C-x C-f") #'find-file)
+  (global-set-key (kbd "C-r") #'isearch-backward))
 
 ;; ===========================================================================
 ;; Company：无 LSP 时的缓冲区补全

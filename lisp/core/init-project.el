@@ -1,32 +1,38 @@
-;;; init-project.el --- 项目识别与切换 -*- lexical-binding: t -*-
-
+;;; init-project.el --- 使用 Emacs 内置项目功能 -*- lexical-binding: t; -*-
 ;;; Commentary:
-
-;; Projectile 负责项目根目录识别与项目内查找；
-;; 工作入口（文件 / 项目 / 终端…）在 init-shell.el。
-
+;; 优先识别版本控制项目；非版本控制目录根据常见项目标记识别。
 ;;; Code:
+(require 'project)
+(require 'seq)
 
-(use-package projectile
-  :ensure t
-  :config
-  (projectile-mode +1)
-  ;; 项目搜索路径：只在这里加自己的代码目录。
-  (setq projectile-project-search-path '("~/Sec/Code/"))
-  (setq projectile-project-root-functions
-        '(projectile-root-local
-          projectile-root-marked
-          projectile-root-bottom-up
-          projectile-root-top-down
-          projectile-root-top-down-recurring))
-  (add-to-list 'projectile-project-root-files-bottom-up "Cargo.toml")
-  ;; 性能优化：优先使用 fd
-  (setq projectile-indexing-method 'alien)
-  (when (executable-find "fd")
-    (setq projectile-generic-command "fd . -0 --type f --color=never")))
+;; 如果正在重载旧配置，关闭已启用的 Projectile 全局模式。
+(when (and (boundp 'projectile-mode) projectile-mode (fboundp 'projectile-mode))
+  (projectile-mode -1))
 
-;; M-p：项目内找文件
-(define-key projectile-mode-map (kbd "M-p") #'projectile-find-file)
+(defcustom my/project-root-markers
+  '(".project" ".projectile" "Cargo.toml" "go.mod" "pyproject.toml"
+    "package.json" "CMakeLists.txt")
+  "非版本控制项目使用的根目录标记。"
+  :type '(repeat string) :group 'project)
+
+(defun my/project-try-markers (directory)
+  "以 DIRECTORY 的最近项目标记为根，返回内置项目实例。"
+  (when-let* ((root (locate-dominating-file
+                     directory
+                     (lambda (dir)
+                       (seq-some (lambda (marker)
+                                   (file-exists-p (expand-file-name marker dir)))
+                                 my/project-root-markers)))))
+    (cons 'transient root)))
+
+;; 放在 VC 检测之后，避免子目录的 package.json 覆盖 Git 项目根目录。
+(add-hook 'project-find-functions #'my/project-try-markers t)
+
+(defun my/project-root-or-directory ()
+  "返回当前项目根目录；不属于项目时返回当前目录。"
+  (if-let* ((project (project-current nil)))
+      (project-root project)
+    default-directory))
 
 (provide 'init-project)
 ;;; init-project.el ends here

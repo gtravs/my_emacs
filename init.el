@@ -47,12 +47,13 @@
 (require 'init-completion)  ; Ivy 系列 + Company + YASnippet
 
 ;; 工作流
-(require 'init-project)     ; Projectile 与项目入口
+(require 'init-project)     ; 内置 project.el 与项目入口
 (require 'init-dired)       ; Dired 预览与文件管理（需先于 init-ui：标签栏引用其变量）
 (require 'init-shell)       ; Eshell / ansi-term / 异步命令
 
 ;; 外观
 (require 'init-ui)          ; 字体、主题、模式行、标签栏
+(require 'init-bear)        ; 无文件时的小熊
 
 ;; 编程能力：LSP 通过 mode hook 生效，与语言模块的加载顺序无关。
 (require 'init-lsp)         ; LSP 客户端编排：默认 lsp-bridge，可按需切 Eglot

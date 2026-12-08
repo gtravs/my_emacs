@@ -108,7 +108,7 @@
   (interactive)
   (unless recentf-mode (recentf-mode 1))
   (if recentf-list
-      (call-interactively #'counsel-recentf)
+      (call-interactively #'consult-recent-file)
     (message "暂无最近文件")))
 
 (defun my/workflow ()
@@ -116,10 +116,10 @@
   (interactive)
   (let* ((actions '(("文件"     . find-file)
                     ("目录"     . my/dired-open-directory)
-                    ("项目"     . projectile-switch-project)
+                    ("项目"     . project-switch-project)
                     ("最近文件" . my/recent-files)
-                    ("缓冲区"   . ivy-switch-buffer)
-                    ("命令"     . counsel-M-x)
+                    ("缓冲区"   . consult-buffer)
+                    ("命令"     . execute-extended-command)
                     ("终端"     . my/terminal)))
          (choice (completing-read "工作入口: " actions nil t)))
     (call-interactively (cdr (assoc choice actions)))))

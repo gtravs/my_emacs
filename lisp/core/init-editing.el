@@ -92,18 +92,49 @@
 ;; 关闭缓冲区：C-q / C-c q
 ;; ===========================================================================
 (defun my-ultimate-kill-buffer-and-window ()
-  "安全关闭当前缓冲区；成功后关闭当前窗口。"
+  "关闭当前文件并保留窗口；其他缓冲区关闭后收起窗口。"
   (interactive)
   (let ((buffer (current-buffer))
+        (file-buffer-p (buffer-file-name))
         (window (selected-window)))
     ;; `kill-buffer' 自行询问未保存内容和关联进程；取消时保留窗口。
     (when (kill-buffer buffer)
-      (when (and (window-live-p window) (not (one-window-p t)))
-        (delete-window window)))))
+      (if file-buffer-p
+          (when (fboundp 'my/bear-after-file-close)
+            (my/bear-after-file-close window))
+        (when (and (window-live-p window) (not (one-window-p t)))
+          (delete-window window))))))
 
 ;; 保留原有习惯，也提供不覆盖标准 C-q 的按键。
 (global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
 (global-set-key (kbd "C-c q") #'my-ultimate-kill-buffer-and-window)
+
+;; Hexl 自带的 C-q 优先于全局绑定；保留原功能到 C-c C-q。
+(with-eval-after-load 'hexl
+  (define-key hexl-mode-map (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
+  (define-key hexl-mode-map (kbd "C-c C-q") #'hexl-quoted-insert))
+
+;; 只重新执行指定模块；重新加载 init.el 的 require 不会刷新已加载模块。
+(defun my/reload-config-module (file)
+  "重新加载配置模块 FILE；若文件在缓冲区中修改过，先询问是否保存。"
+  (interactive
+   (list (let* ((root (expand-file-name "lisp/" my/emacs-dir))
+                (current buffer-file-name)
+                (default (if (and current (file-in-directory-p current root)
+                                  (string-suffix-p ".el" current))
+                             current
+                           (expand-file-name "core/init-editing.el" root))))
+           (read-file-name "重载配置模块: " (file-name-directory default)
+                           default t (file-name-nondirectory default)))))
+  (let ((buffer (find-buffer-visiting file)))
+    (when (and buffer (buffer-modified-p buffer))
+      (unless (yes-or-no-p (format "保存 %s 后重载？" (buffer-name buffer)))
+        (user-error "已取消重载"))
+      (with-current-buffer buffer (save-buffer)))
+    (load-file file)
+    (message "配置模块已重载: %s" (file-name-nondirectory file))))
+
+(global-set-key (kbd "C-c r") #'my/reload-config-module)
 
 ;; ===========================================================================
 ;; CUA：矩形编辑与系统剪贴板
@@ -138,7 +169,18 @@
 ;; ===========================================================================
 ;; 常用全局按键
 ;; ===========================================================================
-(global-set-key (kbd "C-<tab>") #'ivy-switch-buffer) ; 快速切换缓冲区（ivy 稍后加载）
+(global-set-key (kbd "C-<tab>") #'consult-buffer) ; 快速切换缓冲区（Consult 稍后加载）
+
+;; Ghostty/tmux 使用专用终端序列区分 Tab 的修饰键。
+;; 只影响明确编码的序列，不改变普通 Tab 或 C-i。
+(defun my/setup-terminal-tab-keys ()
+  "设置终端中带修饰键的 Tab 输入序列。"
+  (define-key input-decode-map "\e[9001~" [C-tab])
+  (define-key input-decode-map "\e[9002~" [C-S-tab])
+  (define-key input-decode-map "\e[9003~" [C-M-tab]))
+
+(my/setup-terminal-tab-keys)
+(add-hook 'tty-setup-hook #'my/setup-terminal-tab-keys)
 (global-set-key (kbd "C-c c")   #'compile)           ; 编译
 (global-set-key (kbd "C-;")     #'mark-word)         ; 选中一个词
 (global-unset-key (kbd "M-S-@"))

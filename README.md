@@ -149,6 +149,14 @@ Codex 的 `C-c a c` 保持原样（需要本机安装 codex）。
 个人机器专属设置（密钥、路径）写到 `lisp/local/init-local.el`，
 该目录已被 `.gitignore` 忽略。
 
+## 外观
+
+- 主题：`my-mellow`（按 Ghostty Mellow 色板制作，见 `lisp/core/my-mellow-theme.el`），
+  图形版与 `emacs -nw` 共用同一套配色。
+- 空白工作区：没有打开文件时显示小熊（`lisp/core/init-bear.el`）；
+  `M-x my/bear-show` 可随时查看。终端/无 SVG 支持时自动退化为字符小熊。
+- `C-c r`：重载单个配置模块，修改后不必重启 Emacs。
+
 ## 性能
 
 - 原生编译：不报告第三方包的 `native-compiler` 告警（缺少可选依赖时必然出现），

@@ -79,20 +79,20 @@ C-c 2 / C-o 之后很难判断当前到底是哪个文件。"
 ;; ===========================================================================
 ;; 主题
 ;; ===========================================================================
-(use-package ef-themes
-  :ensure t
-  :demand t
-  :init
-  ;; 表格、代码块使用等宽字体，保证对齐
-  (setq modus-themes-mixed-fonts t)
-  ;; 标题层级：1 级可变宽体，其余等宽
-  (setq modus-themes-headings
-        '((1 . (variable-pitch light 1.9))
-          (2 . (variable-pitch bold 1.6))
-          (t . (monospace 1.2))))
-  :config
-  (mapc #'disable-theme custom-enabled-themes)
-  (load-theme 'ef-cyprus :no-confirm))
+;; 自定义主题：根据 Ghostty Mellow 色板制作，图形版与 emacs -nw 共用配色。
+;; 主题定义见 my-mellow-theme.el；缺失时回退到 ef-cyprus。
+(let ((theme-dir (file-name-directory (or load-file-name buffer-file-name))))
+  (add-to-list 'custom-theme-load-path theme-dir)
+  (require 'my-mellow-theme nil t))
+(condition-case err
+    (progn
+      (mapc #'disable-theme custom-enabled-themes)
+      (load-theme 'my-mellow :no-confirm))
+  (error
+   (message "my-mellow 主题加载失败（%s），回退 ef-cyprus"
+            (error-message-string err))
+   (require 'ef-themes nil t)
+   (load-theme 'ef-cyprus :no-confirm)))
 
 (provide 'init-ui)
 ;;; init-ui.el ends here
