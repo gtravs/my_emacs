@@ -127,18 +127,24 @@
 ;; 关闭缓冲区：C-q / C-c q
 ;; ===========================================================================
 (defun my-ultimate-kill-buffer-and-window ()
-  "关闭当前文件并保留窗口；其他缓冲区关闭后收起窗口。"
+  "关闭当前文件并保留窗口；同一文件在别的分屏还显示时只关当前分屏。"
   (interactive)
-  (let ((buffer (current-buffer))
-        (file-buffer-p (buffer-file-name))
-        (window (selected-window)))
-    ;; `kill-buffer' 自行询问未保存内容和关联进程；取消时保留窗口。
-    (when (kill-buffer buffer)
-      (if file-buffer-p
-          (when (fboundp 'my/bear-after-file-close)
-            (my/bear-after-file-close window))
-        (when (and (window-live-p window) (not (one-window-p t)))
-          (delete-window window))))))
+  (let* ((buffer (current-buffer))
+         (file-buffer-p (buffer-file-name))
+         (window (selected-window))
+         (views (length (get-buffer-window-list buffer nil t))))
+    (cond
+     ;; 同一缓冲区还在其他窗口显示：只收起当前分屏，文件继续留在另一边。
+     ((and (> views 1) (not (one-window-p t)))
+      (delete-window window))
+     (t
+      ;; `kill-buffer' 自行询问未保存内容和关联进程；取消时保留窗口。
+      (when (kill-buffer buffer)
+        (if file-buffer-p
+            (when (fboundp 'my/bear-after-file-close)
+              (my/bear-after-file-close window))
+          (when (and (window-live-p window) (not (one-window-p t)))
+            (delete-window window))))))))
 
 ;; 保留原有习惯，也提供不覆盖标准 C-q 的按键。
 (global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
