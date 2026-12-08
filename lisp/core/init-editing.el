@@ -89,6 +89,41 @@
          ("M-<down>"  . windmove-down)))
 
 ;; ===========================================================================
+;; 分屏：新窗口优先显示另一个文件，避免两个窗口重复同一个文件
+;; ===========================================================================
+(defun my/other-file-buffer ()
+  "返回最近使用的另一个文件缓冲区；没有则返回 nil。"
+  (seq-find (lambda (buffer)
+              (and (not (eq buffer (current-buffer)))
+                   (buffer-file-name buffer)
+                   (not (with-current-buffer buffer
+                          (or (derived-mode-p 'dired-mode)
+                              (bound-and-true-p my/dired-preview-buffer))))
+                   (not (string-prefix-p " " (buffer-name buffer)))))
+            (buffer-list)))
+
+(defun my/split-window-right-other-file (&optional arg)
+  "向右分屏；新窗口优先切到另一个文件（前缀参数则保持同一文件）。"
+  (interactive "P")
+  (let ((new (split-window-right (and arg (prefix-numeric-value arg))))
+        (other (and (not arg) (my/other-file-buffer))))
+    (when other
+      (with-selected-window new (switch-to-buffer other)))
+    new))
+
+(defun my/split-window-below-other-file (&optional arg)
+  "向下分屏；新窗口优先切到另一个文件（前缀参数则保持同一文件）。"
+  (interactive "P")
+  (let ((new (split-window-below (and arg (prefix-numeric-value arg))))
+        (other (and (not arg) (my/other-file-buffer))))
+    (when other
+      (with-selected-window new (switch-to-buffer other)))
+    new))
+
+(global-set-key (kbd "C-x 3") #'my/split-window-right-other-file)
+(global-set-key (kbd "C-x 2") #'my/split-window-below-other-file)
+
+;; ===========================================================================
 ;; 关闭缓冲区：C-q / C-c q
 ;; ===========================================================================
 (defun my-ultimate-kill-buffer-and-window ()
