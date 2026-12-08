@@ -125,6 +125,15 @@
     (when (bound-and-true-p company-mode)  (company-mode -1))
     (when (bound-and-true-p flycheck-mode) (flycheck-mode -1))))
 
+(defun my/lsp--turn-off-flycheck ()
+  "LSP 缓冲区里关闭 Flycheck。
+`global-flycheck-mode' 会在主模式切换后重新开启 Flycheck，所以这个函数
+需要挂在 `after-change-major-mode-hook' 的末尾才能压住它。"
+  (when (and (or (bound-and-true-p lsp-bridge-mode)
+                 (bound-and-true-p eglot--managed-mode))
+             (bound-and-true-p flycheck-mode))
+    (flycheck-mode -1)))
+
 ;; ===========================================================================
 ;; lsp-bridge
 ;; ===========================================================================
@@ -174,7 +183,8 @@
   ;; 让全局模式跳过标记为 Eglot 的缓冲区
   (add-to-list 'lsp-bridge-enable-predicates #'my/lsp--bridge-allowed-p)
   (global-lsp-bridge-mode)
-  (add-hook 'lsp-bridge-mode-hook #'my/lsp--bridge-mode-hook))
+  (add-hook 'lsp-bridge-mode-hook #'my/lsp--bridge-mode-hook)
+  (add-hook 'after-change-major-mode-hook #'my/lsp--turn-off-flycheck 'append))
 
 ;; ===========================================================================
 ;; Eglot（Emacs 内置，按需启用）
