@@ -58,9 +58,7 @@
   "编辑预览时将它保留为普通文件标签。"
   (when my/dired-preview-buffer
     (setq my/dired-preview-buffer nil)
-    (remove-hook 'after-change-functions #'my/dired-promote-preview t)
-    (when (fboundp 'centaur-tabs-buffer-update-groups)
-      (centaur-tabs-buffer-update-groups))))
+    (remove-hook 'after-change-functions #'my/dired-promote-preview t)))
 
 ;; ===========================================================================
 ;; 目录窗口按内容自适应高度
@@ -128,9 +126,7 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
               (with-current-buffer previous
                 (setq my/dired-preview-buffer t)
                 ;; 之后如果在这个缓冲区里开始编辑，让标签自动回来。
-                (add-hook 'after-change-functions #'my/dired-promote-preview nil t))))
-          (when (fboundp 'centaur-tabs-buffer-update-groups)
-            (with-selected-window target (centaur-tabs-buffer-update-groups))))))))
+                (add-hook 'after-change-functions #'my/dired-promote-preview nil t)))))))))
 
 (defun my/dired-preview-file ()
   "在代码窗口临时预览文件，保留目录窗口。"
@@ -178,9 +174,7 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
                    (select-window new))
           ;; 窗口太小无法分屏时，退回复用目标窗口
           (set-window-buffer target buffer)
-          (select-window target))
-        (when (fboundp 'centaur-tabs-buffer-update-groups)
-          (with-current-buffer buffer (centaur-tabs-buffer-update-groups)))))))
+          (select-window target))))))
 
 ;; RET 直接打开文件并生成标签，复用已有代码窗口（不自动分屏、不重复开窗）。
 ;; RET 复用已有代码窗口（不新开窗口）；C-o 才在另一个窗口打开。
