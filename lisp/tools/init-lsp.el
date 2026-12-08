@@ -72,6 +72,7 @@
 (defvar eglot--managed-mode)
 (defvar eglot-watch-files-outside-project-root)
 (defvar eglot-max-file-watches)
+(defvar eglot-server-programs)
 (defvar flycheck-mode)
 (defvar company-mode)
 
@@ -230,6 +231,13 @@
   "当前缓冲区改用 Eglot。"
   (interactive)
   (require 'eglot)
+  (unless (seq-find (lambda (entry)
+                      (let ((modes (car entry)))
+                        (if (listp modes)
+                            (memq major-mode modes)
+                          (eq major-mode modes))))
+                    eglot-server-programs)
+    (user-error "Eglot 没有为 %s 配置语言服务器" major-mode))
   (when (bound-and-true-p lsp-bridge-mode)
     (ignore-errors (lsp-bridge-mode -1)))
   (setq-local my/lsp-client-override 'eglot)
