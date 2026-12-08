@@ -46,8 +46,8 @@
 
 (defun my/file-tab-buffers ()
   "只把“正式打开”的文件加入标签列表。
-Dired 里 RET 只是临时预览，不占标签（老板本行为）；
-用 C-o 打开、或编辑预览内容后，才会真正生成标签。"
+Dired 里 RET / C-o 都会正式打开文件并进入标签；
+只有显式调用 `my/dired-preview-file' 的临时预览不占标签。"
   (seq-filter (lambda (buffer)
                 (and (buffer-file-name buffer)
                      (not (buffer-local-value 'my/dired-preview-buffer buffer))))
