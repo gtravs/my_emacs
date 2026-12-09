@@ -9,13 +9,15 @@
 
 ;; 由 init-dired 定义；这里提前声明，便于字节编译与加载顺序调整。
 (defvar my/dired-preview-buffer)
+(require 'seq)
 
 ;; ===========================================================================
 ;; 字体与初始窗口
 ;; ===========================================================================
 (when (display-graphic-p)
-  (when (member "Hack Nerd Font" (font-family-list))
-    (set-frame-font "Hack Nerd Font-14" nil t)))
+  (let ((font (seq-find (lambda (name) (member name (font-family-list)))
+                        '("Iosevka" "Hack Nerd Font"))))
+    (when font (set-frame-font (concat font "-14") nil t))))
 
 (add-to-list 'default-frame-alist '(width . 90))
 (add-to-list 'default-frame-alist '(height . 55))
@@ -38,43 +40,54 @@
   :config (setq doom-modeline-height 25))
 
 ;; ===========================================================================
-;; 标签栏：centaur-tabs（全局一套标签，只显示文件缓冲区）
+;; 文件标签：每个窗口独立，使用内置 tab-line。
 ;; ===========================================================================
-(defun my/file-tab-hidden-p (buffer)
-  "仅在文件缓冲区显示文件标签。"
-  (not (buffer-file-name buffer)))
+(require 'tab-line)
+(when (bound-and-true-p centaur-tabs-mode) (centaur-tabs-mode -1))
+(setq tab-line-tabs-function #'tab-line-tabs-fixed-window-buffers
+      tab-line-tabs-window-buffers-filter-function
+      (lambda (buffers)
+        (let* ((window (selected-window))
+               (current (window-buffer window))
+               (temporary (seq-filter #'buffer-live-p
+                                      (window-parameter window 'my-cycle-temporary-buffers))))
+          (set-window-parameter window 'my-cycle-temporary-buffers temporary)
+          (if (memq current temporary)
+              (if (buffer-file-name current) (list current) nil)
+            (seq-filter (lambda (buffer)
+                          (and (buffer-file-name buffer)
+                               (not (memq buffer temporary))))
+                        buffers))))
+      tab-line-close-tab-function 'bury-buffer
+      tab-line-new-button-show nil
+      tab-line-close-button-show t
+      tab-line-switch-cycling t
+      tab-line-separator " ")
 
-(defun my/file-tab-buffers ()
-  "只把正式打开的文件加入标签列表。
-Dired 里 RET / C-o 都会打开文件；RET 会让旧文件让出标签位，
-C-o 则保留旧标签。临时预览（my/dired-preview-file）不占标签。"
-  (seq-filter (lambda (buffer)
-                (and (buffer-file-name buffer)
-                     (not (buffer-local-value 'my/dired-preview-buffer buffer))))
-              (buffer-list)))
+(defun my/enable-file-tab-line ()
+  "仅在访问文件的缓冲区启用标签栏。"
+  (when buffer-file-name (tab-line-mode 1)))
+(add-hook 'find-file-hook #'my/enable-file-tab-line)
+(dolist (buffer (buffer-list))
+  (with-current-buffer buffer (my/enable-file-tab-line)))
 
-(defun my/file-tab-group ()
-  "将已打开文件放在同一标签组。"
-  '("文件"))
+(defun my/style-file-tab-line (&rest _)
+  "让标签栏颜色跟随当前主题。"
+  (let ((background (face-background 'default nil t))
+        (foreground (face-foreground 'default nil t))
+        (muted (face-foreground 'shadow nil t))
+        (active (face-background 'mode-line nil t)))
+    (set-face-attribute 'tab-line nil :background background :foreground foreground :box nil)
+    (set-face-attribute 'tab-line-tab nil :background background :foreground muted :box nil)
+    (set-face-attribute 'tab-line-tab-inactive nil :background background :foreground muted :box nil)
+    (set-face-attribute 'tab-line-tab-current nil :background active :foreground foreground :weight 'bold :box nil)))
+(add-hook 'enable-theme-functions #'my/style-file-tab-line)
+(my/style-file-tab-line)
 
-(use-package centaur-tabs
-  :ensure t
-  :demand t
-  :init
-  (setq centaur-tabs-set-icons nil
-        centaur-tabs-set-modified-marker t
-        centaur-tabs-cycle-scope 'tabs)
-  :config
-  (setq centaur-tabs-hide-tab-function #'my/file-tab-hidden-p
-        centaur-tabs-buffer-list-function #'my/file-tab-buffers
-        centaur-tabs-buffer-groups-function #'my/file-tab-group)
-  (centaur-tabs-mode 1)
-  :bind (("C-c t p" . centaur-tabs-backward)
-         ("C-c t n" . centaur-tabs-forward)))
-
-;; 如果之前启用过内置 tab-line，关掉，避免两套标签栏。
-(when (fboundp 'global-tab-line-mode)
-  (global-tab-line-mode -1))
+(global-set-key (kbd "C-<tab>") #'my/cycle-buffer-next)
+(global-set-key (kbd "C-S-<tab>") #'my/cycle-buffer-previous)
+(global-set-key (kbd "C-c t n") #'tab-line-switch-to-next-tab)
+(global-set-key (kbd "C-c t p") #'tab-line-switch-to-prev-tab)
 
 ;; ===========================================================================
 ;; 图标

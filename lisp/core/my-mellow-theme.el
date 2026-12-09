@@ -7,7 +7,7 @@
   (custom-theme-set-faces
    'my-mellow
    `(default ((t (:background ,bg :foreground ,fg))))
-   `(cursor ((t (:background "#cac9dd"))))
+   `(cursor ((t (:background "#8ab4e8"))))
    `(fringe ((t (:background ,bg :foreground ,muted))))
    `(region ((t (:background ,selection :foreground ,fg))))
    `(highlight ((t (:background ,subtle))))

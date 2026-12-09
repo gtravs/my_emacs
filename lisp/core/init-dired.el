@@ -27,10 +27,8 @@
 (defvar-local my/dired-preview-buffer nil)
 
 (defun my/dired-refresh-tabs ()
-  "centaur-tabs 启用时刷新标签栏；其它标签栏实现下什么都不做。"
-  (when (and (bound-and-true-p centaur-tabs-mode)
-             (fboundp 'centaur-tabs-buffer-update-groups))
-    (ignore-errors (centaur-tabs-buffer-update-groups))))
+  "刷新文件标签显示。"
+  (force-mode-line-update t))
 
 ;; ===========================================================================
 ;; 打开目录：右侧 side window
@@ -92,6 +90,16 @@
 ;; ===========================================================================
 ;; 打开文件：优先复用已有代码窗口
 ;; ===========================================================================
+(defun my/dired-file-matches-editor-p (file window)
+  "判断 FILE 是否属于 WINDOW 正在编辑的目录或项目。"
+  (let* ((editor-file (buffer-file-name (window-buffer window)))
+         (editor-dir (and editor-file (file-name-directory editor-file)))
+         (project (and editor-dir (project-current nil editor-dir)))
+         (root (and project (project-root project))))
+    (or (not editor-file)
+        (and root (file-in-directory-p file root))
+        (and editor-dir (file-in-directory-p file editor-dir)))))
+
 (defun my/dired-open-file (preview &optional keep-old-tab)
   "在代码窗口打开文件；PREVIEW 非空时只临时查看新文件。
 KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让出标签位（RET 用）。
@@ -101,14 +109,16 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
         (origin (selected-window)))
     (if (file-directory-p file)
         (progn (dired-find-file) (my/dired-fit-window (selected-window)))
-      (let* ((target (or (cl-find-if
-                          (lambda (window)
-                            (and (not (eq window origin))
-                                 (not (window-dedicated-p window))
-                                 (not (with-current-buffer (window-buffer window)
-                                        (derived-mode-p 'dired-mode)))))
-                          (window-list))
-                         origin))
+      (let* ((paired (window-parameter origin 'my-dired-editor-window))
+             (target (if (and (window-live-p paired)
+                              (eq (window-frame paired) (window-frame origin))
+                              (not (eq paired origin))
+                              (not (window-dedicated-p paired))
+                              (my/dired-file-matches-editor-p file paired)
+                              (not (with-current-buffer (window-buffer paired)
+                                     (derived-mode-p 'dired-mode))))
+                         paired
+                       origin))
              (existing (get-file-buffer file)))
         (let ((buffer (find-file-noselect file)))
           (with-current-buffer buffer
@@ -121,7 +131,10 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
               ;; 也不会因为编辑而自动“转正”（那是旧的预览语义，已去掉）。
               (setq my/dired-preview-buffer t))))
           (let ((previous (window-buffer target)))
-            (set-window-buffer target buffer)
+            ;; switch-to-buffer 记录目标窗口的历史，供 tab-line 使用。
+            (when (and (eq target origin) (window-dedicated-p target))
+              (set-window-dedicated-p target nil))
+            (with-selected-window target (switch-to-buffer buffer))
             (my/dired-refresh-tabs)
             ;; 回车是“复用窗口”：让原来的文件让出标签位（缓冲区保留，不丢内容），
             ;; 有未保存修改、或在其他窗口仍可见时不动它。
@@ -131,10 +144,11 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
                        (buffer-file-name previous)
                        (not (buffer-modified-p previous))
                        (not (get-buffer-window previous t)))
-              (with-current-buffer previous
-                (setq my/dired-preview-buffer t)
-                ;; 之后如果在这个缓冲区里开始编辑，让标签自动回来。
-                (add-hook 'after-change-functions #'my/dired-promote-preview nil t)))))))))
+              ;; RET 只在这个窗口移除原标签，buffer 本身继续保留。
+              (set-window-prev-buffers target
+                (assq-delete-all previous (window-prev-buffers target)))
+              (set-window-next-buffers target
+                (delq previous (window-next-buffers target))))))))))
 
 (defun my/dired-preview-file ()
   "在代码窗口临时预览文件，保留目录窗口。"
@@ -207,6 +221,7 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
   "在当前窗口的 SIDE 分屏显示当前目录，并选中新的 Dired 窗口。
 这样紧接着按 C-o 就能直接打开文件，不会因为焦点还在代码窗口而报错。"
   (let* ((directory default-directory)
+         (editor (selected-window))
          (size (if (eq side 'below) (window-total-height) (window-total-width)))
          (amount (max 1 (floor (* size 0.4))))
          (window (condition-case nil
@@ -216,6 +231,7 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
                    (error nil))))
     (unless window (user-error "当前窗口太小，无法分屏显示目录"))
     (set-window-buffer window (dired-noselect directory))
+    (set-window-parameter window 'my-dired-editor-window editor)
     (select-window window)
     (when (eq side 'below)
       (set-window-parameter window 'my-dired-auto-fit t)
