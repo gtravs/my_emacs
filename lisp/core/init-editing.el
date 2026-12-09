@@ -121,8 +121,26 @@
       (with-selected-window new (switch-to-buffer other)))
     new))
 
-(global-set-key (kbd "C-x 3") #'my/split-window-right-other-file)
-(global-set-key (kbd "C-x 2") #'my/split-window-below-other-file)
+(defun my/split-with-blank-buffer (side size)
+  "在 SIDE 创建分屏并显示新的空白缓冲区；SIZE 为可选窗口大小。"
+  (let ((window (if (eq side 'right)
+                    (split-window-right size)
+                  (split-window-below size))))
+    (select-window window)
+    (switch-to-buffer (generate-new-buffer "*空白*"))))
+
+(defun my/split-right-blank (&optional arg)
+  "向右分屏并显示空白缓冲区。"
+  (interactive "P")
+  (my/split-with-blank-buffer 'right (and arg (prefix-numeric-value arg))))
+
+(defun my/split-below-blank (&optional arg)
+  "向下分屏并显示空白缓冲区。"
+  (interactive "P")
+  (my/split-with-blank-buffer 'below (and arg (prefix-numeric-value arg))))
+
+(global-set-key (kbd "C-x 3") #'my/split-right-blank)
+(global-set-key (kbd "C-x 2") #'my/split-below-blank)
 
 ;; ===========================================================================
 ;; 关闭缓冲区：C-q / C-c q

@@ -1,0 +1,29 @@
+diff --git a/appine.el b/appine.el
+index 60cd3b0..f00021f 100644
+--- a/appine.el
++++ b/appine.el
+@@ -620,7 +620,7 @@ If no session exists, open the default usage.html help page."
+   (if (and (featurep 'recentf)
+            (boundp 'recentf-list)
+            recentf-list)
+-      (when-let ((file
++      (when-let* ((file
+                   (cond
+                    ((featurep 'consult)
+                     (consult--read recentf-list
+diff --git a/src/core/appine_core.m b/src/core/appine_core.m
+index 0675d0a..7fd0ac8 100644
+--- a/src/core/appine_core.m
++++ b/src/core/appine_core.m
+@@ -662,7 +662,10 @@ static void appine_setup_global_event_monitor(void) {
+                         // ----------------------------------------------------------
+                         // 拦截 Emacs 前缀键 (C-x, C-c, C-h) 和全局键 (C-g, M-x)
+                         // ----------------------------------------------------------
+-                        if ((isCtrl && ([chars isEqualToString:@"x"] ||
++                        // Control-Tab / Control-Shift-Tab belong to Emacs buffer switching.
++                        if ((isCtrl && event.keyCode == 48 && !isOpt &&
++                             !(flags & NSEventModifierFlagCommand)) ||
++                            (isCtrl && ([chars isEqualToString:@"x"] ||
+                                         [chars isEqualToString:@"c"] ||
+                                         [chars isEqualToString:@"g"] ||
+                                         [chars isEqualToString:@"h"])) ||

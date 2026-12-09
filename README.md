@@ -27,6 +27,18 @@ source-file ~/.emacs.d/extras/tmux-emacs.conf
 
 执行 `tmux source-file ~/.tmux.conf`，然后重新加载 Emacs 的 `lisp/core/init-editing.el`。这些专用按键序列针对 Ghostty 配置；其他终端需要自行配置等价序列。macOS 中文输入法可能先拦截 `Option-Shift-E`，这不由 Emacs 控制。
 
+## 内嵌浏览器和文件搜索
+
+GUI macOS 可选安装 Appine（需要 Xcode Command Line Tools 和支持动态模块的 Emacs）：
+
+```sh
+bash ~/.emacs.d/scripts/setup-appine.sh
+```
+
+安装脚本固定 Appine 源码版本，在本机编译原生模块，并应用当前配置的兼容修复。已有 `site-lisp/appine` 时脚本不会覆盖，请先自行备份或移走旧目录。GUI 中 `C-c b s` 搜索选区或输入的关键词，默认使用 DuckDuckGo；`C-c b w` 打开网址，`C-c b o` 选择本地 PDF 或其他文件。普通关闭最后一个 Appine 分屏会停止浏览器播放；临时切换缓冲区会保留浏览器。终端内嵌搜索回退 EWW，不支持依赖 JavaScript 的网页。
+
+`C-c s f` 实时搜索文件名：macOS 默认搜索 Spotlight 已索引的范围，`C-u C-c s f` 可选择目录；未索引的位置可能不出现。其他系统回退到 `find`。`C-c s p` 仍搜索项目内容。`C-x 2` / `C-x 3` 会分屏并显示空白缓冲区；用 `C-x b` 可以选择已有缓冲区。
+
 ## 目录结构
 
 ```

@@ -65,13 +65,45 @@
       (setenv "PATH" (concat directory path-separator (or (getenv "PATH") "")))
       (consult-ripgrep arg))))
 
+(defcustom my/file-search-directory (if (eq system-type 'darwin) "/" "~/")
+  "C-c s f 默认的文件名搜索范围。"
+  :type 'directory :group 'convenience)
+
+(defun my/search-files (choose-directory)
+  "实时搜索文件名；前缀参数 CHOOSE-DIRECTORY 可选择搜索范围。"
+  (interactive "P")
+  (let* ((directory (file-name-as-directory
+                     (expand-file-name
+                      (if choose-directory
+                          (read-directory-name "搜索文件的目录: " my/file-search-directory nil t)
+                        my/file-search-directory))))
+         (spotlight (and (eq system-type 'darwin)
+                         (not (file-remote-p directory))
+                         (file-executable-p "/usr/bin/mdfind"))))
+    (unless (file-directory-p directory)
+      (user-error "搜索目录不存在：%s" directory))
+    (require 'consult)
+    ;; 不需要先输入 #；两字符的后缀（如 .c）也可以直接搜索。
+    (let ((consult-async-split-style 'none)
+          (consult-async-min-input 2))
+      (if spotlight
+          ;; 使用引用表达式保留包含空格的目录作为单个参数。
+          (let ((consult-locate-args
+                 (list "/usr/bin/mdfind" "-onlyin"
+                       (list 'quote directory) "-name")))
+            (consult-locate))
+        ;; 非 macOS 或远程目录使用 find；包含隐藏文件和被忽略的文件。
+        (let ((consult-find-args "find . -type f"))
+          (consult-find directory))))))
+
 (use-package consult
   :ensure t
   :demand t
   :bind (("C-s" . consult-line)
          ("C-x b" . consult-buffer)
          ("M-y" . consult-yank-pop)
-         ("C-c s p" . my/consult-ripgrep))
+         ("C-c s p" . my/consult-ripgrep)
+         ("C-c s f" . my/search-files))
   :init
   ;; M-x 和 C-x C-f 使用 Emacs 原生命令，由 Vertico 展示候选。
   (global-set-key (kbd "M-x") #'execute-extended-command)
