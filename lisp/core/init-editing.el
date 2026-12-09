@@ -1,0 +1,375 @@
+;;; init-editing.el --- 编辑行为、窗口与通用快捷键 -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; 这里放“所有模式通用”的编辑习惯：
+;;   - 缩进 / 括号 / 选中替换等基础开关
+;;   - 窗口缩放与切换、关闭缓冲区的快捷键
+;;   - CUA 选择模式与系统剪贴板
+;;   - 一些与具体语言无关的全局按键
+;;
+;; 语言相关的缩进放到 lisp/lang/，工具相关的按键放到 lisp/tools/。
+
+;;; Code:
+
+;; ===========================================================================
+;; 基础开关
+;; ===========================================================================
+(require 'cua-base)
+(require 'cua-rect)
+(require 'scroll-bar)
+(require 'seq)
+
+(repeat-mode 1)                     ; 连续按 C-c ^ ^ ^ 时不必反复按修饰键
+(setq confirm-kill-emacs #'yes-or-no-p) ; 退出前确认，防误触
+(electric-pair-mode 1)              ; 自动配对括号
+(delete-selection-mode 1)           ; 选中文本后输入即替换
+(column-number-mode 1)              ; 模式行显示列号
+(global-auto-revert-mode 1)         ; 文件被外部修改时自动刷新
+(global-so-long-mode 1)             ; 超长行（压缩后的 JS、日志）自动降级，避免卡死
+(setq inhibit-startup-message t
+      inhibit-startup-screen t)
+
+;; 编程模式下辅助阅读
+(add-hook 'prog-mode-hook #'show-paren-mode) ; 高亮匹配括号
+(add-hook 'prog-mode-hook #'hs-minor-mode)   ; 代码折叠
+
+;; 界面元素：菜单栏 / 工具栏关闭，图形界面下也关闭滚动条。
+(menu-bar-mode -1)
+(tool-bar-mode -1)
+(when (display-graphic-p)
+  (toggle-scroll-bar -1))
+
+;; ===========================================================================
+;; 窗口：C-c < > ^ v 连续缩放
+;; ===========================================================================
+(defvar my-window-repeat-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "<") 'shrink-window-horizontally)
+    (define-key map (kbd ">") 'enlarge-window-horizontally)
+    (define-key map (kbd "^") 'enlarge-window)
+    (define-key map (kbd "v") 'shrink-window)
+    map)
+  "窗口缩放时的临时按键映射。")
+
+(defun my-shrink-window-horizontally-repeat ()
+  "缩小当前窗口宽度，并在 repeat-mode 下保持可重复。"
+  (interactive)
+  (shrink-window-horizontally 1)
+  (set-transient-map my-window-repeat-map t))
+
+(defun my-enlarge-window-horizontally-repeat ()
+  "增大当前窗口宽度，并在 repeat-mode 下保持可重复。"
+  (interactive)
+  (enlarge-window-horizontally 1)
+  (set-transient-map my-window-repeat-map t))
+
+(defun my-enlarge-window-repeat ()
+  "增大当前窗口高度，并在 repeat-mode 下保持可重复。"
+  (interactive)
+  (enlarge-window 1)
+  (set-transient-map my-window-repeat-map t))
+
+(defun my-shrink-window-repeat ()
+  "缩小当前窗口高度，并在 repeat-mode 下保持可重复。"
+  (interactive)
+  (shrink-window 1)
+  (set-transient-map my-window-repeat-map t))
+
+(global-set-key (kbd "C-c <") #'my-shrink-window-horizontally-repeat)
+(global-set-key (kbd "C-c >") #'my-enlarge-window-horizontally-repeat)
+(global-set-key (kbd "C-c ^") #'my-enlarge-window-repeat)
+(global-set-key (kbd "C-c v") #'my-shrink-window-repeat)
+
+;; 方向键切窗口
+(use-package windmove
+  :ensure nil
+  :bind (("C-<left>"  . windmove-left)
+         ("C-<right>" . windmove-right)
+         ("M-<up>"    . windmove-up)
+         ("M-<down>"  . windmove-down)))
+
+;; ===========================================================================
+;; 分屏：新窗口优先显示另一个文件，避免两个窗口重复同一个文件
+;; ===========================================================================
+(defun my/other-file-buffer ()
+  "返回最近使用的另一个文件缓冲区；没有则返回 nil。"
+  (seq-find (lambda (buffer)
+              (and (not (eq buffer (current-buffer)))
+                   (buffer-file-name buffer)
+                   (not (with-current-buffer buffer
+                          (or (derived-mode-p 'dired-mode)
+                              (bound-and-true-p my/dired-preview-buffer))))
+                   (not (string-prefix-p " " (buffer-name buffer)))))
+            (buffer-list)))
+
+(defun my/split-window-right-other-file (&optional arg)
+  "向右分屏；新窗口优先切到另一个文件（前缀参数则保持同一文件）。"
+  (interactive "P")
+  (let ((new (split-window-right (and arg (prefix-numeric-value arg))))
+        (other (and (not arg) (my/other-file-buffer))))
+    (when other
+      (with-selected-window new (switch-to-buffer other)))
+    new))
+
+(defun my/split-window-below-other-file (&optional arg)
+  "向下分屏；新窗口优先切到另一个文件（前缀参数则保持同一文件）。"
+  (interactive "P")
+  (let ((new (split-window-below (and arg (prefix-numeric-value arg))))
+        (other (and (not arg) (my/other-file-buffer))))
+    (when other
+      (with-selected-window new (switch-to-buffer other)))
+    new))
+
+(global-set-key (kbd "C-x 3") #'my/split-window-right-other-file)
+(global-set-key (kbd "C-x 2") #'my/split-window-below-other-file)
+
+;; ===========================================================================
+;; 关闭缓冲区：C-q / C-c q
+;; ===========================================================================
+(defun my-ultimate-kill-buffer-and-window ()
+  "在当前窗口隐藏文件；非文件缓冲区沿用关闭窗口行为。"
+  (interactive)
+  (if buffer-file-name
+      (bury-buffer)
+    (let ((buffer (current-buffer)) (window (selected-window)))
+      (when (kill-buffer buffer)
+        (when (and (window-live-p window) (not (one-window-p t)))
+          (delete-window window))))))
+
+(defun my/kill-buffer-hard ()
+  "强制关闭当前缓冲区（即使它还在其他窗口显示），并收起当前窗口。"
+  (interactive)
+  (let ((buffer (current-buffer))
+        (window (selected-window)))
+    (when (kill-buffer buffer)
+      (when (and (window-live-p window) (not (one-window-p t)))
+        (delete-window window)))))
+
+;; C-q：温和关闭（同一文件还有其他分屏时只收当前分屏）
+;; C-c q：强制 kill 缓冲区；标准 C-x k 仍然可用
+(global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
+(global-set-key (kbd "C-c q") #'my/kill-buffer-hard)
+
+;; Hexl 自带的 C-q 优先于全局绑定；保留原功能到 C-c C-q。
+(with-eval-after-load 'hexl
+  (define-key hexl-mode-map (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
+  (define-key hexl-mode-map (kbd "C-c C-q") #'hexl-quoted-insert))
+
+;; 只重新执行指定模块；重新加载 init.el 的 require 不会刷新已加载模块。
+(defun my/reload-config-module (file)
+  "重新加载配置模块 FILE；若文件在缓冲区中修改过，先询问是否保存。"
+  (interactive
+   (list (let* ((root (expand-file-name "lisp/" my/emacs-dir))
+                (current buffer-file-name)
+                (default (if (and current (file-in-directory-p current root)
+                                  (string-suffix-p ".el" current))
+                             current
+                           (expand-file-name "core/init-editing.el" root))))
+           (read-file-name "重载配置模块: " (file-name-directory default)
+                           default t (file-name-nondirectory default)))))
+  (let ((buffer (find-buffer-visiting file)))
+    (when (and buffer (buffer-modified-p buffer))
+      (unless (yes-or-no-p (format "保存 %s 后重载？" (buffer-name buffer)))
+        (user-error "已取消重载"))
+      (with-current-buffer buffer (save-buffer)))
+    (load-file file)
+    (message "配置模块已重载: %s" (file-name-nondirectory file))))
+
+(global-set-key (kbd "C-c r") #'my/reload-config-module)
+
+(defun my/reload-config-modules ()
+  "选择多个配置模块并依次重载。"
+  (interactive)
+  (let* ((root (expand-file-name "lisp/" my/emacs-dir))
+         (files (directory-files-recursively root "\\.el\\'"))
+         (names (mapcar (lambda (file) (file-relative-name file root)) files))
+         (chosen (completing-read-multiple
+                  "重载模块（逗号分隔，RET 确认）: " names nil t))
+         (selected (mapcar (lambda (name) (expand-file-name name root)) chosen)))
+    (unless selected (user-error "没有选择模块"))
+    ;; 所有修改过的缓冲区先确认保存，避免部分模块已加载后再取消。
+    (dolist (file selected)
+      (let ((buffer (find-buffer-visiting file)))
+        (when (and buffer (buffer-modified-p buffer))
+          (unless (yes-or-no-p (format "保存 %s 后重载？" (buffer-name buffer)))
+            (user-error "已取消重载"))
+          (with-current-buffer buffer (save-buffer)))))
+    (let ((count 0))
+      (dolist (file selected)
+        (condition-case err
+            (progn (load-file file) (setq count (1+ count)))
+          (error (user-error "已重载 %d 个模块；%s 失败：%s"
+                             count (file-relative-name file root)
+                             (error-message-string err)))))
+      (message "已重载 %d 个配置模块" count))))
+
+(defun my/reload-config (batch)
+  "重载单个配置模块；使用前缀参数 BATCH 重载多个模块。"
+  (interactive "P")
+  (call-interactively (if batch #'my/reload-config-modules
+                        #'my/reload-config-module)))
+
+(global-set-key (kbd "C-c r") #'my/reload-config)
+
+;; ===========================================================================
+;; CUA：矩形编辑与系统剪贴板
+;; ===========================================================================
+(cua-selection-mode 1)  ; CUA 选择模式（含矩形编辑）
+
+(defun my-cua-smart-paste ()
+  "CUA 矩形模式下按矩形粘贴，其余情况普通粘贴。"
+  (interactive)
+  (if (and cua-mode (cua-rectangle-mark-mode))
+      (let ((text (if (fboundp 'ns-get-pasteboard)
+                      (ns-get-pasteboard)
+                    (current-kill 0))))
+        (string-insert-rectangle (region-beginning) (region-end) text)
+        (cua--deactivate-rectangle))
+    (cua-paste)))
+
+(define-key cua-global-keymap (kbd "s-v") #'my-cua-smart-paste)
+
+(setq select-enable-clipboard t)
+
+;; 终端模式下 M-w 同时写入系统剪贴板（GUI 模式 Emacs 已自动同步）。
+(defun my/kill-ring-save (orig-fun beg end &optional region)
+  "终端环境下把选区同步到 pbcopy，再执行原始的 `kill-ring-save'。"
+  (unless (display-graphic-p)
+    (let ((inhibit-message t))
+      (shell-command-on-region beg end "pbcopy")))
+  (funcall orig-fun beg end region))
+
+(advice-add 'kill-ring-save :around #'my/kill-ring-save)
+
+;; ===========================================================================
+;; 常用全局按键
+;; ===========================================================================
+(defvar my/buffer-cycle-order nil
+  "直接切换缓冲区时使用的稳定顺序。")
+
+(defun my/cycle-buffer (direction)
+  "按 DIRECTION 在已有的普通缓冲区间循环。"
+  (let* ((available (seq-filter
+                     (lambda (buffer)
+                       (let ((name (buffer-name buffer)))
+                         (and name (not (string-prefix-p " " name))
+                              (not (minibufferp buffer)))))
+                     (buffer-list)))
+         (old (seq-filter (lambda (buffer) (memq buffer available))
+                          my/buffer-cycle-order)))
+    (setq my/buffer-cycle-order
+          (append old (seq-remove (lambda (buffer) (memq buffer old)) available)))
+    (let* ((current (current-buffer))
+           (index (seq-position my/buffer-cycle-order current))
+           (count (length my/buffer-cycle-order)))
+      (when (> count 0)
+        (let* ((window (selected-window))
+               (target (nth (if index (mod (+ index direction) count) 0)
+                            my/buffer-cycle-order))
+               (tabs (when (and (bound-and-true-p tab-line-mode)
+                                (functionp tab-line-tabs-function))
+                       (funcall tab-line-tabs-function))))
+          ;; 其他窗口正在显示的文件仅作临时查看，不自动成为本窗口的标签。
+          (when (and (buffer-file-name target)
+                     (not (memq target tabs))
+                     (seq-some (lambda (other) (not (eq other window)))
+                               (get-buffer-window-list target nil t)))
+            (set-window-parameter
+             window 'my-cycle-temporary-buffers
+             (cons target (delq target (window-parameter window 'my-cycle-temporary-buffers)))))
+          (switch-to-buffer target))))))
+
+(defun my/cycle-buffer-next ()
+  "直接切换到下一个缓冲区。"
+  (interactive)
+  (my/cycle-buffer 1))
+
+(defun my/cycle-buffer-previous ()
+  "直接切换到上一个缓冲区。"
+  (interactive)
+  (my/cycle-buffer -1))
+
+(global-set-key (kbd "C-<tab>") #'my/cycle-buffer-next)
+(global-set-key (kbd "C-S-<tab>") #'my/cycle-buffer-previous)
+(global-set-key (kbd "<backtab>") #'tab-line-switch-to-prev-tab)
+
+;; Ghostty/tmux 使用专用终端序列区分 Tab 的修饰键。
+;; 只影响明确编码的序列，不改变普通 Tab 或 C-i。
+(defun my/setup-terminal-tab-keys ()
+  "设置终端中带修饰键的 Tab 输入序列。"
+  (define-key input-decode-map "\e[9001~" [C-tab])
+  (define-key input-decode-map "\e[9002~" [C-S-tab])
+  (define-key input-decode-map "\e[9003~" [C-M-tab])
+  (define-key input-decode-map "\e[9011~" [my-tty-select-sentence])
+  (define-key input-decode-map "\e[9012~" [my-tty-select-line-end])
+  (define-key input-decode-map "\e[9013~" [my-tty-select-previous-line])
+  (define-key input-decode-map "\e[9014~" [my-tty-select-next-line]))
+
+;; 只绑定终端的专用事件；GUI 原有 Shift 选择行为不变。
+(defun my/tty-select-move (movement)
+  "从选区起点调用 MOVEMENT，重复使用时继续扩展选区。"
+  (unless (region-active-p) (push-mark (point) t t))
+  (funcall movement)
+  (setq deactivate-mark nil))
+
+(defun my/tty-select-sentence ()
+  "选中至句末。"
+  (interactive)
+  (my/tty-select-move #'forward-sentence))
+
+(defun my/tty-select-line-end ()
+  "选中至行末。"
+  (interactive)
+  (my/tty-select-move (lambda () (move-end-of-line 1))))
+
+(defun my/tty-select-previous-line ()
+  "向上一行扩展选区。"
+  (interactive)
+  (my/tty-select-move #'previous-line))
+
+(defun my/tty-select-next-line ()
+  "向下一行扩展选区。"
+  (interactive)
+  (my/tty-select-move #'next-line))
+
+(global-set-key [my-tty-select-sentence] #'my/tty-select-sentence)
+(global-set-key [my-tty-select-line-end] #'my/tty-select-line-end)
+(global-set-key [my-tty-select-previous-line] #'my/tty-select-previous-line)
+(global-set-key [my-tty-select-next-line] #'my/tty-select-next-line)
+;; GUI 也可用 M-Shift-P/N 按行扩展选区。
+(global-set-key (kbd "M-S-p") #'my/tty-select-previous-line)
+(global-set-key (kbd "M-S-n") #'my/tty-select-next-line)
+(global-set-key (kbd "M-P") #'my/tty-select-previous-line)
+(global-set-key (kbd "M-N") #'my/tty-select-next-line)
+
+(my/setup-terminal-tab-keys)
+(add-hook 'tty-setup-hook #'my/setup-terminal-tab-keys)
+(global-set-key (kbd "C-c c")   #'compile)           ; 编译
+(global-set-key (kbd "C-;")     #'mark-word)         ; 选中一个词
+(global-unset-key (kbd "M-S-@"))
+(global-set-key (kbd "C-=") #'text-scale-increase)
+(global-set-key (kbd "C--") #'text-scale-decrease)
+(put 'scroll-left 'disabled nil)
+
+;; ===========================================================================
+;; which-key：内置，改为手动触发，避免打断输入
+;; ===========================================================================
+(use-package which-key
+  :ensure nil
+  :config
+  (which-key-mode -1)
+  :bind (("C-c h k" . which-key-show-top-level)
+         ("C-c h p" . which-key-show-major-mode)
+         ("C-c h w" . which-key-show-full-hierarchy)))
+
+;; ===========================================================================
+;; 跳转结果显示
+;; ===========================================================================
+(use-package xref
+  :ensure nil
+  :config
+  (setq xref-show-definitions-function #'xref-show-definitions-completing-read))
+
+(provide 'init-editing)
+;;; init-editing.el ends here

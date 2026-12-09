@@ -1,51 +1,85 @@
-;;; init.el
+;;; init.el --- Emacs 配置入口 -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
+;; 这个文件只做三件事：
+;;   1. 定义配置根目录，注册模块搜索路径；
+;;   2. 按固定顺序加载模块；
+;;   3. 最后加载本地私有配置（lisp/local/）与 Custom 设置。
+;;
+;; 目录结构：
+;;   lisp/core/   基础能力：环境、编辑、补全、项目、Dired、Shell、外观
+;;   lisp/lang/   语言模块：Python、Rust、C/C++、Go、Web、Markdown
+;;   lisp/tools/  工具集成：LSP 客户端、Flycheck、调试、Git、Codex、DeepSeek、浏览器
+;;   lisp/local/  个人覆盖与 Custom（init-local.el / custom.el，默认不入库）
+;;   site-lisp/   第三方源码（lsp-bridge，见 scripts/setup-lsp-bridge.sh）
+;;   var/         运行期数据：备份、缓存、lsp-bridge 虚拟环境
+;;
+;; 新增语言：复制 lisp/lang/init-python.el 改名后修改，再在下方加一行 (require ...)。
+;; 新增工具：放到 lisp/tools/，同样在下方加一行，并写清加载顺序依赖。
 
 ;;; Code:
-(add-to-list 'load-path "~/.emacs.d/lisp")
-(require 'init-basic)
-;;(require 'init-package)
-(require 'init-lsp-package)
 
-(custom-set-variables
- ;; custom-set-variables was added by Custom.
- ;; If you edit it by hand, you could mess it up, so be careful.
- ;; Your init file should contain only one such instance.
- ;; If there is more than one, they won't work right.
- '(package-selected-packages
-   '(add-node-modules-path all-the-icons-dired all-the-icons-ivy-rich
-			   blacken cape cargo centaur-tabs company-box
-			   company-c-headers company-jedi
-			   company-racer consult corfu-terminal
-			   counsel dash-docs dashboard diff-hl
-			   dired-sidebar doom-modeline doom-themes
-			   dumb-jump ef-themes exec-path-from-shell
-			   fd-dired flycheck-rust flymd format-all
-			   go-mode imenu-list ivy-posframe lsp-java
-			   lsp-pyright lsp-python-ms lsp-ui magit
-			   marginalia markdown-live-preview
-			   no-littering orderless org-plus-contrib
-			   prettier-js projectile-ripgrep pytest
-			   python-black python-mode pyvenv realgud
-			   rjsx-mode rust-mode tree-sitter-langs
-			   treemacs-evil treemacs-projectile
-			   typescript-mode vertico vterm vue-mode
-			   yasnippet-snippets)))
-(custom-set-faces
- ;; custom-set-faces was added by Custom.
- ;; If you edit it by hand, you could mess it up, so be careful.
- ;; Your init file should contain only one such instance.
- ;; If there is more than one, they won't work right.
- '(ivy-current-match ((t (:background "#4a4f5c" :foreground "#ffffff" :weight bold))))
- '(ivy-minibuffer-match-face-1 ((t (:foreground "#8f9bb3"))))
- '(ivy-minibuffer-match-face-2 ((t (:foreground "#7b88a1"))))
- '(ivy-minibuffer-match-face-3 ((t (:foreground "#676f87"))))
- '(ivy-minibuffer-match-face-4 ((t (:foreground "#535a6d"))))
- '(swiper-line-face ((t (:background "#2a2e3a" :foreground unspecified :distant-foreground unspecified))))
- '(swiper-match-face-1 ((t (:background "#5d4d7a" :foreground "#ffffff" :weight bold))))
- '(swiper-match-face-2 ((t (:background "#3a5d7a" :foreground "#ffffff" :weight bold))))
- '(swiper-match-face-3 ((t (:background "#7a5d3a" :foreground "#ffffff" :weight bold))))
- '(swiper-match-face-4 ((t (:background "#4d7a5d" :foreground "#ffffff" :weight bold)))))
-(put 'scroll-left 'disabled nil)
+;; 配置根目录：支持 ~/.emacs.d，也支持任意路径（例如 ~/.config/emacs）。
+(defvar my/emacs-dir
+  (file-name-as-directory
+   (or (and load-file-name (file-name-directory load-file-name))
+       user-emacs-directory))
+  "本配置的根目录。")
+
+(dolist (dir '("lisp" "lisp/core" "lisp/lang" "lisp/tools" "lisp/local"))
+  (add-to-list 'load-path (expand-file-name dir my/emacs-dir)))
+
+;; 第三方源码：lsp-bridge 以源码方式加载，不要字节编译它。
+(add-to-list 'load-path (expand-file-name "site-lisp/lsp-bridge" my/emacs-dir))
+
+;; Custom 设置写到独立文件，保持 init.el 干净（M-x customize 也会写到这里）。
+(setq custom-file (expand-file-name "lisp/local/custom.el" my/emacs-dir))
+
+;; ---------------------------------------------------------------------------
+;; 加载顺序：先能力，再交互，最后外观与语言。
+;; 顺序有依赖的地方已在各模块头部注明。
+;; ---------------------------------------------------------------------------
+
+;; 基础能力
+(require 'init-env)         ; 包管理、PATH、代理、缓存与备份目录
+(require 'init-editing)     ; 编辑行为、窗口与通用快捷键
+(require 'init-completion)  ; Ivy 系列 + Company + YASnippet
+
+;; 工作流
+(require 'init-project)     ; 内置 project.el 与项目入口
+(require 'init-dired)       ; Dired 预览与文件管理（需先于 init-ui：标签栏引用其变量）
+(require 'init-shell)       ; Eshell / ansi-term / 异步命令
+
+;; 外观
+(require 'init-ui)          ; 字体、主题、模式行、标签栏
+(require 'init-bear)        ; 无文件时的小熊
+
+;; 编程能力：LSP 通过 mode hook 生效，与语言模块的加载顺序无关。
+(require 'init-lsp)         ; LSP 客户端编排：默认 lsp-bridge，可按需切 Eglot
+(require 'init-flycheck)    ; 语法检查（LSP 缓冲区自动让位）
+(require 'init-debug)       ; dap-mode 调试
+(require 'init-git)         ; Magit
+(require 'init-browse)      ; 浏览器
+(require 'init-codex)       ; Codex 代码咨询：C-c a c
+(require 'init-deepseek)    ; DeepSeek 代码咨询：C-c d c
+
+;; 语言模块
+(require 'init-python)
+(require 'init-rust)
+(require 'init-cc)
+(require 'init-go)
+(require 'init-web)
+(require 'init-markdown)
+
+;; 个人覆盖：lisp/local/init-local.el（不纳入版本管理），适合放密钥、机器专属路径。
+(when (file-exists-p (expand-file-name "lisp/local/init-local.el" my/emacs-dir))
+  (require 'init-local))
+
+;; Custom 设置最后加载，确保它覆盖模块默认值。
+(when (file-exists-p custom-file)
+  (load custom-file 'noerror))
+
+(provide 'init)
+
+;;; init.el ends here
