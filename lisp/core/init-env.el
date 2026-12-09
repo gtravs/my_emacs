@@ -63,7 +63,7 @@
 ;; 代理：本机 Clash / Surge 等
 ;; 只在这里改一次，下面自动同步给 url.el、package 与子进程。
 ;; ===========================================================================
-(defcustom my/proxy-url (getenv "EMACS_HTTP_PROXY")
+(defcustom my/proxy-url "http://127.0.0.1:7897"
   "本机 HTTP(S) 代理地址；设为 nil 表示直连。"
   :type '(choice (const :tag "直连" nil) string)
   :group 'environment)
@@ -95,8 +95,7 @@
             "SSH_AUTH_SOCK" "LANG" "LC_CTYPE"
             ;; 本机 AI 工具使用的密钥，由 shell 配置导出
             "ARK_API_KEY" "DEEPSEEK_API_KEY"))
-    (when (executable-find "fish")
-      (setq exec-path-from-shell-shell-name (executable-find "fish")))
+    (setq exec-path-from-shell-shell-name "fish")
     (exec-path-from-shell-initialize)))
 
 ;; ===========================================================================

@@ -19,7 +19,7 @@
 (require 'cl-lib)
 (require 'dired)
 
-(require 'project)
+(declare-function projectile-project-root "projectile" (&optional dir))
 
 (setq dired-auto-revert-buffer t)
 
@@ -49,11 +49,11 @@
   (my/dired-directory directory))
 
 (defun my/dired-project-root ()
-  "在右侧打开当前项目根目录。"
+  "在右侧打开当前 Projectile 项目根目录。"
   (interactive)
-  (let ((project (project-current nil)))
-    (unless project (user-error "当前目录不属于项目"))
-    (my/dired-directory (project-root project))))
+  (let ((root (projectile-project-root)))
+    (unless root (user-error "当前目录不属于 Projectile 项目"))
+    (my/dired-directory root)))
 
 ;; ===========================================================================
 ;; 预览提升：编辑预览内容后变成正式文件标签

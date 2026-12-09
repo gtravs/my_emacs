@@ -83,7 +83,7 @@
   :group 'my/deepseek)
 
 (defcustom my/deepseek-dsh-arguments
-  '("headless" "--permission-mode" "read-only" "--approval-policy" "never" "-")
+  '("headless" "--json" "--permission-mode" "read-only" "--approval-policy" "never" "-")
   "传给 dsh 的参数。`-' 表示从 stdin 读取任务文本。"
   :type '(repeat string)
   :group 'my/deepseek)
@@ -95,6 +95,8 @@
 (defvar-local my/deepseek--busy nil)
 (defvar-local my/deepseek--input-start nil)
 (defvar-local my/deepseek--answer-start nil)
+(defvar-local my/deepseek--preserve-first-message nil
+  "非 nil 时保留首条配置上下文，避免长对话丢失。")
 (defvar-local my/deepseek--messages nil)   ; ((role . content) ...)，从旧到新
 (defvar-local my/deepseek--reply nil)      ; 本轮已收到的回答
 (defvar-local my/deepseek--raw nil)        ; 非 SSE 输出 / 错误正文
@@ -181,7 +183,10 @@
   (setq my/deepseek--messages
         (append my/deepseek--messages (list (cons role content))))
   (when (> (length my/deepseek--messages) 12)
-    (setq my/deepseek--messages (last my/deepseek--messages 12))))
+    (setq my/deepseek--messages
+          (if my/deepseek--preserve-first-message
+              (cons (car my/deepseek--messages) (last my/deepseek--messages 11))
+            (last my/deepseek--messages 12)))))
 
 (defun my/deepseek--transcript ()
   "把对话历史拼成纯文本，供 dsh 后端使用。"
@@ -283,7 +288,9 @@
              :connection-type 'pipe
              :coding 'utf-8-unix
              :noquery t
-             :filter #'my/deepseek--plain-filter
+             :filter (if (member "--json" my/deepseek-dsh-arguments)
+                         #'my/deepseek--dsh-json-filter
+                       #'my/deepseek--plain-filter)
              :sentinel #'my/deepseek--sentinel
              :stderr stderr-buffer)))
     (setq my/deepseek--process process
@@ -328,6 +335,48 @@
         (let ((text (my/deepseek--strip-ansi chunk)))
           (setq my/deepseek--reply (concat my/deepseek--reply text))
           (my/deepseek--append text))))))
+
+(defun my/deepseek--dsh-json-event (process line)
+  "处理 Harness 的一条 JSON 事件 LINE。"
+  (condition-case err
+      (let* ((event (json-parse-string line :object-type 'alist :array-type 'list
+                                       :null-object nil :false-object nil))
+             (type (alist-get 'type event))
+             (text (alist-get 'text event)))
+        (cond
+         ((and (equal type "text") (stringp text) (not (string-empty-p text)))
+          (process-put process 'last-text text)
+          (setq my/deepseek--reply (concat my/deepseek--reply text "\n"))
+          (my/deepseek--append (concat text "\n")))
+         ((equal type "tool_call")
+          (let ((tool (or (alist-get 'tool event) "工具")))
+            (my/deepseek--append (format "\n[正在使用：%s]\n" tool))))
+         ((and (equal type "tool_result") (equal (alist-get 'status event) "error"))
+          (my/deepseek--append "[工具执行失败，正在处理]\n"))
+         ((and (equal type "final") (stringp text) (not (string-empty-p text)))
+          (let ((last (or (process-get process 'last-text) "")))
+            (cond
+             ((equal text last) nil)
+             ((and (not (string-empty-p last)) (string-prefix-p last text))
+              (let ((rest (substring text (length last))))
+                (setq my/deepseek--reply (concat my/deepseek--reply rest))
+                (my/deepseek--append rest)))
+             (t (setq my/deepseek--reply (concat my/deepseek--reply text))
+                (my/deepseek--append (concat text "\n"))))))))
+    (error (setq my/deepseek--raw
+                 (concat my/deepseek--raw "\n[事件解析失败：" (error-message-string err) "]\n")))))
+
+(defun my/deepseek--dsh-json-filter (process chunk)
+  "增量解析 PROCESS 发出的换行分隔 JSON 数据 CHUNK。"
+  (when-let* ((buffer (process-get process 'chat-buffer))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (let* ((pending (concat (or (process-get process 'json-pending) "") chunk))
+             (lines (split-string pending "\n")))
+        (process-put process 'json-pending (car (last lines)))
+        (dolist (line (butlast lines))
+          (unless (string-empty-p line)
+            (my/deepseek--dsh-json-event process line)))))))
 
 (defun my/deepseek--api-filter (process chunk)
   "解析 SSE：逐行取出 delta.content 写入缓冲区。"
@@ -405,6 +454,9 @@
                                   (t "请检查 API Key、网络与 `my/deepseek-api-url'。"))))
                 (my/deepseek--append
                  (format "\n[DeepSeek 没有返回内容：退出码 %s]\n%s\n" code reason))))
+            (when (and (= code 0) (not (string-empty-p reply))
+                       (fboundp 'my/assistant--save-memory))
+              (my/assistant--save-memory))
             (my/deepseek--append "\n\n你（输入后按 C-c C-c）：\n")
             (setq my/deepseek--input-start (copy-marker (point-max))))
           (my/deepseek--cleanup-temp process)))
