@@ -28,7 +28,8 @@
 (global-auto-revert-mode 1)         ; 文件被外部修改时自动刷新
 (global-so-long-mode 1)             ; 超长行（压缩后的 JS、日志）自动降级，避免卡死
 (setq inhibit-startup-message t
-      inhibit-startup-screen t)
+      inhibit-startup-screen t
+      initial-scratch-message nil) ; scratch 默认空白
 
 ;; 编程模式下辅助阅读
 (add-hook 'prog-mode-hook #'show-paren-mode) ; 高亮匹配括号
@@ -121,15 +122,19 @@
       (with-selected-window new (switch-to-buffer other)))
     new))
 
-(defun my/split-clean-inherited-tab (window)
-  "清除新分屏首次切换时自动继承的原缓冲区历史。"
-  (let ((origin (window-parameter window 'my/split-origin)))
-    (when (and origin (not (eq origin (window-buffer window))))
-      (set-window-prev-buffers
-       window (seq-remove (lambda (entry) (eq (car entry) origin))
-                          (window-prev-buffers window)))
-      (set-window-parameter window 'tab-line-buffers nil)
-      (set-window-parameter window 'my/split-origin nil))))
+(defun my/split-clean-inherited-tab (frame-or-window)
+  "清除新分屏首次切换时继承的标签；兼容 FRAME-OR-WINDOW。"
+  (let ((windows (cond ((window-live-p frame-or-window) (list frame-or-window))
+                       ((and (framep frame-or-window) (frame-live-p frame-or-window))
+                        (window-list frame-or-window 'nomini)))))
+    (dolist (window windows)
+      (let ((origin (window-parameter window 'my/split-origin)))
+        (when (and origin (not (eq origin (window-buffer window))))
+          (set-window-prev-buffers
+           window (seq-remove (lambda (entry) (eq (car entry) origin))
+                              (window-prev-buffers window)))
+          (set-window-parameter window 'tab-line-buffers nil)
+          (set-window-parameter window 'my/split-origin nil))))))
 
 (add-hook 'window-buffer-change-functions #'my/split-clean-inherited-tab)
 
@@ -202,7 +207,7 @@
 (global-set-key (kbd "C-c b RET") #'my/switch-buffer-in-selected-split)
 
 ;; ===========================================================================
-;; 关闭缓冲区：C-q / C-c q
+;; 关闭缓冲区：C-q / C-S-q
 ;; ===========================================================================
 (defun my-ultimate-kill-buffer-and-window ()
   "在当前窗口隐藏文件；非文件缓冲区沿用关闭窗口行为。"
@@ -215,17 +220,21 @@
           (delete-window window))))))
 
 (defun my/kill-buffer-hard ()
-  "强制关闭当前缓冲区（即使它还在其他窗口显示），并收起当前窗口。"
+  "关闭当前缓冲区、其关联进程及当前分屏；保留 Emacs 的确认提示。"
   (interactive)
   (let ((buffer (current-buffer))
-        (window (selected-window)))
+        (window (selected-window))
+        (process (get-buffer-process (current-buffer))))
     (when (kill-buffer buffer)
+      (when (and process (process-live-p process))
+        (delete-process process))
       (when (and (window-live-p window) (not (one-window-p t)))
         (delete-window window)))))
 
 ;; C-q：温和关闭（同一文件还有其他分屏时只收当前分屏）
-;; C-c q：强制 kill 缓冲区；标准 C-x k 仍然可用
+;; C-S-q：关闭缓冲区和关联进程；C-c q 保留给不能区分组合键的终端。
 (global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
+(global-set-key (kbd "C-S-q") #'my/kill-buffer-hard)
 (global-set-key (kbd "C-c q") #'my/kill-buffer-hard)
 
 ;; Hexl 自带的 C-q 优先于全局绑定；保留原功能到 C-c C-q。

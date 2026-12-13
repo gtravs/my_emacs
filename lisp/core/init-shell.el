@@ -56,6 +56,8 @@
 (with-eval-after-load 'term
   (define-key term-raw-map (kbd "C-q") #'my/term-close)
   (define-key term-mode-map (kbd "C-q") #'my/term-close)
+  (define-key term-raw-map (kbd "C-S-q") #'my/kill-buffer-hard)
+  (define-key term-mode-map (kbd "C-S-q") #'my/kill-buffer-hard)
   (define-key term-raw-map (kbd "C-c q") #'my/term-close)
   (define-key term-mode-map (kbd "C-c q") #'my/term-close))
 

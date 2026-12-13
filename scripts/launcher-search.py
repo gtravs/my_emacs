@@ -1,0 +1,38 @@
+#!/usr/bin/python3
+"""Search Spotlight and prioritize exact names and useful local paths."""
+import os
+import subprocess
+import sys
+
+
+def rank(path, term, home):
+    name = os.path.basename(path.rstrip('/')).casefold()
+    query = term.casefold()
+    name_rank = 0 if name == query else 1 if name.startswith(query) else 2 if query in name else 3
+    location = 0 if path == home or path.startswith(home + '/') else 1
+    noisy = any(part in path for part in ('/Library/', '/node_modules/', '/.git/', '/System/', '/Developer/'))
+    directory = not os.path.isdir(path)
+    return (name_rank, location, noisy, directory, len(path), path.casefold())
+
+
+def main():
+    if len(sys.argv) != 3:
+        return 2
+    root, query = sys.argv[1:]
+    if len(query.strip()) < 2:
+        return 0
+    try:
+        result = subprocess.run(['/usr/bin/mdfind', '-onlyin', root, '-name', query],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, encoding='utf-8', errors='replace', timeout=12)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+    paths = list(dict.fromkeys(result.stdout.splitlines()))[:30000]
+    home = os.path.expanduser('~').rstrip('/')
+    paths.sort(key=lambda path: rank(path, query, home))
+    for path in paths[:2000]:
+        print(path, flush=False)
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main())

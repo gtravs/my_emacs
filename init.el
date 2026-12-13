@@ -55,6 +55,7 @@
 ;; 外观
 (require 'init-ui)          ; 字体、主题、模式行、标签栏
 (require 'init-bear)        ; 无文件时的小熊
+(require 'init-launcher)    ; 中文统一启动器
 
 ;; 编程能力：LSP 通过 mode hook 生效，与语言模块的加载顺序无关。
 (require 'init-lsp)         ; LSP 客户端编排：默认 lsp-bridge，可按需切 Eglot
