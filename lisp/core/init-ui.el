@@ -64,6 +64,28 @@
       tab-line-switch-cycling t
       tab-line-separator " ")
 
+(defun my/format-file-tab (tab tabs)
+  "Render TAB with rounded ends while retaining its original click actions."
+  (let* ((selected (if (bufferp tab) (eq tab (window-buffer))
+                     (cdr (assq 'selected tab))))
+         (face (if selected
+                   (if (mode-line-window-selected-p) 'tab-line-tab-current 'tab-line-tab)
+                 'tab-line-tab-inactive))
+         (background (face-background face nil t))
+         (base (face-background 'tab-line nil t))
+         (rounded (and (display-graphic-p)
+                       (char-displayable-p #xe0b6) (char-displayable-p #xe0b4)))
+         (cap-face (list :foreground background :background base))
+         (name (tab-line-tab-name-format-default tab tabs))
+         (pad (propertize " " 'face face 'tab tab 'keymap tab-line-tab-map
+                          'mouse-face 'tab-line-highlight)))
+    (concat (propertize (if rounded "" "(") 'face cap-face
+                        'tab tab 'keymap tab-line-tab-map 'mouse-face 'tab-line-highlight)
+            pad name pad
+            (propertize (if rounded "" ")") 'face cap-face
+                        'tab tab 'keymap tab-line-tab-map 'mouse-face 'tab-line-highlight))))
+(setq tab-line-tab-name-format-function #'my/format-file-tab)
+
 (defun my/enable-file-tab-line ()
   "仅在访问文件的缓冲区启用标签栏。"
   (when buffer-file-name (tab-line-mode 1)))
@@ -75,12 +97,13 @@
   "让标签栏颜色跟随当前主题。"
   (let ((background (face-background 'default nil t))
         (foreground (face-foreground 'default nil t))
-        (muted (face-foreground 'shadow nil t))
-        (active (face-background 'mode-line nil t)))
+        (muted "#aaa8b7")
+        (active "#41445c"))
     (set-face-attribute 'tab-line nil :background background :foreground foreground :box nil)
-    (set-face-attribute 'tab-line-tab nil :background background :foreground muted :box nil)
-    (set-face-attribute 'tab-line-tab-inactive nil :background background :foreground muted :box nil)
-    (set-face-attribute 'tab-line-tab-current nil :background active :foreground foreground :weight 'bold :box nil)))
+    (set-face-attribute 'tab-line-tab nil :background "#30323f" :foreground foreground :box nil)
+    (set-face-attribute 'tab-line-tab-inactive nil :background "#252630" :foreground muted :box nil)
+    (set-face-attribute 'tab-line-tab-current nil :background active :foreground "#f1eff7" :weight 'bold :box nil)
+    (tab-line-force-update t)))
 (add-hook 'enable-theme-functions #'my/style-file-tab-line)
 (my/style-file-tab-line)
 

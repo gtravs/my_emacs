@@ -29,7 +29,7 @@
    `(font-lock-warning-face ((t (:foreground ,red :weight bold))))
    `(line-number ((t (:background ,bg :foreground "#66636b"))))
    `(line-number-current-line ((t (:background ,bg :foreground ,blue :weight bold))))
-   `(mode-line ((t (:background ,subtle :foreground ,fg :box nil))))
+   `(mode-line ((t (:background "#41445c" :foreground "#f1eff7" :box nil))))
    `(mode-line-inactive ((t (:background ,bg :foreground ,muted :box nil))))
    `(vertical-border ((t (:foreground ,selection))))
    `(window-divider ((t (:foreground ,selection))))

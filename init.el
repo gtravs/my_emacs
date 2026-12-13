@@ -50,6 +50,7 @@
 (require 'init-project)     ; 内置 project.el 与项目入口
 (require 'init-dired)       ; Dired 预览与文件管理（需先于 init-ui：标签栏引用其变量）
 (require 'init-shell)       ; Eshell / ansi-term / 异步命令
+(require 'init-server)      ; 终端打开文件时复用已运行的 Emacs
 
 ;; 外观
 (require 'init-ui)          ; 字体、主题、模式行、标签栏

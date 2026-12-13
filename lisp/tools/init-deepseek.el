@@ -108,7 +108,9 @@
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map text-mode-map)
     (keymap-set map "C-c C-c" #'my/deepseek-chat-send)
+    (keymap-set map "C-c C-p" #'my/assistant-set-access)
     map))
+(keymap-set my/deepseek-chat-mode-map "C-c C-p" #'my/assistant-set-access)
 
 (define-derived-mode my/deepseek-chat-mode text-mode "DeepSeek对话"
   "与 DeepSeek 的代码咨询会话；输入问题后按 C-c C-c 发送。")
@@ -190,12 +192,16 @@
 
 (defun my/deepseek--transcript ()
   "把对话历史拼成纯文本，供 dsh 后端使用。"
-  (mapconcat (lambda (message)
-               (format "%s：\n%s"
-                       (if (equal (car message) "user") "用户" "助手")
-                       (cdr message)))
-             my/deepseek--messages
-             "\n\n"))
+  (let ((history (mapconcat (lambda (message)
+                              (format "%s：\n%s"
+                                      (if (equal (car message) "user") "用户" "助手")
+                                      (cdr message)))
+                            my/deepseek--messages "\n\n")))
+    (if (and (boundp 'my/assistant-access) my/assistant-access
+             (equal (caar (last my/deepseek--messages)) "user"))
+        (concat history "\n\n=== 本轮最新请求与权限（高于上面的旧对话） ===\n"
+                (cdar (last my/deepseek--messages)))
+      history)))
 
 ;; ===========================================================================
 ;; 请求：按后端分发
@@ -454,6 +460,8 @@
                                   (t "请检查 API Key、网络与 `my/deepseek-api-url'。"))))
                 (my/deepseek--append
                  (format "\n[DeepSeek 没有返回内容：退出码 %s]\n%s\n" code reason))))
+            (when (fboundp 'my/assistant-render-code-blocks)
+              (my/assistant-render-code-blocks))
             (when (and (= code 0) (not (string-empty-p reply))
                        (fboundp 'my/assistant--save-memory))
               (my/assistant--save-memory))
@@ -518,6 +526,9 @@
                    (buffer-substring-no-properties my/deepseek--input-start (point-max)))))
     (when (string-empty-p question)
       (user-error "请输入问题"))
+    (when (and (boundp 'my/assistant-access) my/assistant-access)
+      (my/assistant--ensure-saved my/assistant-access)
+      (setq question (my/assistant--instruction question my/assistant-access)))
     (my/deepseek--require-key)
     (my/deepseek--append "\n\nDeepSeek：\n")
     (my/deepseek--push "user" question)

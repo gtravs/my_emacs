@@ -121,26 +121,85 @@
       (with-selected-window new (switch-to-buffer other)))
     new))
 
-(defun my/split-with-blank-buffer (side size)
-  "在 SIDE 创建分屏并显示新的空白缓冲区；SIZE 为可选窗口大小。"
-  (let ((window (if (eq side 'right)
-                    (split-window-right size)
-                  (split-window-below size))))
+(defun my/split-clean-inherited-tab (window)
+  "清除新分屏首次切换时自动继承的原缓冲区历史。"
+  (let ((origin (window-parameter window 'my/split-origin)))
+    (when (and origin (not (eq origin (window-buffer window))))
+      (set-window-prev-buffers
+       window (seq-remove (lambda (entry) (eq (car entry) origin))
+                          (window-prev-buffers window)))
+      (set-window-parameter window 'tab-line-buffers nil)
+      (set-window-parameter window 'my/split-origin nil))))
+
+(add-hook 'window-buffer-change-functions #'my/split-clean-inherited-tab)
+
+(defun my/split-and-show-recent-buffer (side size)
+  "在 SIDE 创建分屏并选中它，显示最近使用的其他缓冲区。"
+  (let* ((original (current-buffer))
+         (other (seq-find (lambda (buffer)
+                            (and (not (eq buffer original))
+                                 (not (string-prefix-p " " (buffer-name buffer)))
+                                 (not (string-prefix-p "*空白*" (buffer-name buffer)))))
+                          (buffer-list)))
+         (window (if (eq side 'right)
+                     (split-window-right size)
+                   (split-window-below size))))
     (select-window window)
-    (switch-to-buffer (generate-new-buffer "*空白*"))))
+    (when (and (buffer-live-p other) (not (eq other original)))
+      (switch-to-buffer other))
+    ;; 分屏时临时继承的原缓冲区不是用户在新窗口打开的标签。
+    (set-window-prev-buffers window nil)
+    (set-window-next-buffers window nil)
+    (set-window-parameter window 'tab-line-buffers nil)
+    (when (eq (window-buffer window) original)
+      (set-window-parameter window 'my/split-origin original))
+    window))
 
-(defun my/split-right-blank (&optional arg)
-  "向右分屏并显示空白缓冲区。"
+(defun my/split-right-recent-buffer (&optional arg)
+  "向右分屏并显示最近使用的其他缓冲区。"
   (interactive "P")
-  (my/split-with-blank-buffer 'right (and arg (prefix-numeric-value arg))))
+  (my/split-and-show-recent-buffer 'right (and arg (prefix-numeric-value arg))))
 
-(defun my/split-below-blank (&optional arg)
-  "向下分屏并显示空白缓冲区。"
+(defun my/split-below-recent-buffer (&optional arg)
+  "向下分屏并显示最近使用的其他缓冲区。"
   (interactive "P")
-  (my/split-with-blank-buffer 'below (and arg (prefix-numeric-value arg))))
+  (my/split-and-show-recent-buffer 'below (and arg (prefix-numeric-value arg))))
 
-(global-set-key (kbd "C-x 3") #'my/split-right-blank)
-(global-set-key (kbd "C-x 2") #'my/split-below-blank)
+(global-set-key (kbd "C-x 3") #'my/split-right-recent-buffer)
+(global-set-key (kbd "C-x 2") #'my/split-below-recent-buffer)
+
+(defun my/open-selected-in-split (value kind)
+  "将选择的 VALUE 按 KIND 打开到指定分屏。"
+  (let* ((key (read-char-choice "打开位置：2 下方  3 右侧  RET 当前窗口  q 取消：" '(?2 ?3 ?\r ?q)))
+         (side (pcase key (?2 'below) (?3 'right))))
+    (unless (eq key ?q)
+      (let* ((existing (and side (window-in-direction side)))
+             (new-window (and side (not existing)))
+             (window (cond (existing existing)
+                           ((eq side 'right) (split-window-right))
+                           ((eq side 'below) (split-window-below))
+                           (t (selected-window)))))
+        (select-window window)
+        (pcase kind
+          ('file (find-file value))
+          ('buffer (switch-to-buffer value)))
+        (when new-window
+          (set-window-prev-buffers window nil)
+          (set-window-next-buffers window nil)
+          (set-window-parameter window 'tab-line-buffers nil))))))
+
+(defun my/find-file-in-selected-split (file)
+  "先选择 FILE，再选择在当前、下方或右侧窗口打开。"
+  (interactive (list (read-file-name "打开或新建文件：")))
+  (my/open-selected-in-split file 'file))
+
+(defun my/switch-buffer-in-selected-split (buffer)
+  "先选择 BUFFER，再选择在当前、下方或右侧窗口打开。"
+  (interactive (list (read-buffer "选择缓冲区：" (other-buffer (current-buffer) t) t)))
+  (my/open-selected-in-split buffer 'buffer))
+
+(global-set-key (kbd "C-c f") #'my/find-file-in-selected-split)
+(global-set-key (kbd "C-c b RET") #'my/switch-buffer-in-selected-split)
 
 ;; ===========================================================================
 ;; 关闭缓冲区：C-q / C-c q
@@ -365,6 +424,7 @@
 (add-hook 'tty-setup-hook #'my/setup-terminal-tab-keys)
 (global-set-key (kbd "C-c c")   #'compile)           ; 编译
 (global-set-key (kbd "C-;")     #'mark-word)         ; 选中一个词
+(global-set-key (kbd "C-S-<backspace>") #'kill-whole-line) ; 删除整行（含换行）
 (global-unset-key (kbd "M-S-@"))
 (global-set-key (kbd "C-=") #'text-scale-increase)
 (global-set-key (kbd "C--") #'text-scale-decrease)
