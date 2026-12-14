@@ -99,7 +99,6 @@
            (_ (make-directory build-root t))
            (directory (make-temp-file (expand-file-name "run-" build-root) t))
            (program (expand-file-name "program" directory))
-           (output (generate-new-buffer "*调试编译*"))
            (default-directory (file-name-directory source))
            (args (append (list compiler "-g" "-O0")
                          (when (and objc (equal extension "c")) '("-x" "objective-c"))
@@ -107,24 +106,21 @@
                          (list source)
                          (when (and objc (eq system-type 'darwin)) '("-framework" "Cocoa"))
                          (list "-o" program))))
-      (with-current-buffer output
-        (compilation-mode)
-        (setq-local default-directory (file-name-directory source))
-        (let ((inhibit-read-only t))
-          (insert (mapconcat #'shell-quote-argument args " ") "\n\n")))
-      (make-process
-       :name "debug-build" :buffer output :command args :noquery t
-       :connection-type 'pipe
-       :sentinel
-       (lambda (process _event)
-         (when (memq (process-status process) '(exit signal))
-           (if (and (= (process-exit-status process) 0) (buffer-live-p source-buffer))
-               (with-current-buffer source-buffer
-                 (condition-case err (my/debug-start program)
-                   (error (message "启动调试失败：%s" (error-message-string err)))))
-             (when (buffer-live-p output)
-               (display-buffer output))
-             (message "编译失败或源码缓冲区已关闭；请查看 *调试编译*")))))
+      ;; 走标准编译入口，Ghostel 接管终端渲染，同时保留完成回调。
+      (let ((output (compilation-start
+                     (mapconcat #'shell-quote-argument args " ")
+                     'compilation-mode (lambda (_mode) "*调试编译*"))))
+        (with-current-buffer output
+          (add-hook 'compilation-finish-functions
+                    (lambda (_buffer status)
+                      (if (and (string-prefix-p "finished" status)
+                               (buffer-live-p source-buffer))
+                          (with-current-buffer source-buffer
+                            (condition-case err (my/debug-start program)
+                              (error (message "启动调试失败：%s" (error-message-string err)))))
+                        (when (buffer-live-p output) (display-buffer output))
+                        (message "编译失败或源码缓冲区已关闭；请查看 *调试编译*")))
+                    nil t)))
       (message "正在编译 %s，成功后自动启动调试…" (file-name-nondirectory source)))))
 
 (defun my/debug-show-locals ()

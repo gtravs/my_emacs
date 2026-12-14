@@ -3,119 +3,168 @@
 ;;; Commentary:
 
 ;; 统一的“在 Emacs 里跑 shell”的入口：
-;;   C-`      切换底部 Eshell
-;;   C-c e    在右侧新窗口打开 Eshell
-;;   C-c h t  打开 / 返回内置交互式终端（ansi-term）
+;;   C-`      切换底部 Ghostel
+;;   C-c e    在右侧新窗口打开 Ghostel
+;;   C-c h t  打开 / 返回Ghostel 交互式终端
 ;;   M-!      异步执行 shell 命令，输出到独立缓冲区
 ;;   C-c SPC  工作入口：文件 / 目录 / 项目 / 最近文件 / 缓冲区 / 命令 / 终端
 
 ;;; Code:
 
-;; ===========================================================================
-;; Eshell
-;; ===========================================================================
-(defvar my-eshell-toggle-buffer nil "记录当前的 eshell buffer。")
-(defvar my-eshell-previous-window-config nil "记录切换前窗口配置。")
+(require 'cl-lib)
+
+(defvar my-eshell-toggle-buffer nil "底部 Ghostel 终端缓冲区。")
+
+(defun my/ghostel--live-p (buffer)
+  "判断 BUFFER 中的 Ghostel 进程是否仍在运行。"
+  (and (buffer-live-p buffer)
+       (with-current-buffer buffer
+         (and (derived-mode-p 'ghostel-mode)
+              (boundp 'ghostel--process)
+              (process-live-p ghostel--process)))))
+
+(defun my/ghostel--require ()
+  "加载 Ghostel，缺失时给出明确提示。"
+  (unless (require 'ghostel nil t)
+    (user-error "Ghostel 未安装或无法加载，请检查包配置")))
+
+(defun my/ghostel--create (name)
+  "在当前目录创建名为 NAME 的新终端。"
+  (my/ghostel--require)
+  (ghostel-create name))
 
 (defun my-eshell-toggle ()
-  "切换显示或隐藏 eshell 缓冲区，并确保光标定位到 Eshell。"
+  "显示或隐藏底部 Ghostel，隐藏时保留进程。"
   (interactive)
-  (let ((buf (or my-eshell-toggle-buffer (get-buffer "*eshell*"))))
-    (if (and buf (get-buffer-window buf 'visible))
-        ;; 如果 eshell 缓冲区在当前某个窗口可见，则隐藏它
-        (progn
-          (quit-window nil (get-buffer-window buf))
-          (message "Eshell hidden."))
-      ;; 如果 eshell 缓冲区不可见（或不存在），则显示它
-      (unless (and buf (buffer-live-p buf))
-        (setq buf (generate-new-buffer "*eshell*"))
-        (with-current-buffer buf
-          (eshell-mode))
-        (setq my-eshell-toggle-buffer buf))
-
-      ;; 显示缓冲区并确保光标定位到 Eshell
-      (let ((eshell-window (display-buffer-below-selected buf nil)))
-        (select-window eshell-window)
-        (when (eq (window-buffer eshell-window) buf)
-          (with-current-buffer buf
-            (goto-char (point-max)))))
-      (message "Eshell shown."))))
+  (let* ((buffer my-eshell-toggle-buffer)
+         (window (and (buffer-live-p buffer) (get-buffer-window buffer t))))
+    (if window
+        (quit-window nil window)
+      (unless (my/ghostel--live-p buffer)
+        (setq buffer (my/ghostel--create "*底部终端*")
+              my-eshell-toggle-buffer buffer))
+      (select-window (display-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
+                                               (window-height . 0.3)))))))
 
 (defun my/term-close ()
-  "关闭当前终端缓冲区（含其进程），并收起当前窗口。"
+  "关闭当前终端及其窗口，使用 Ghostel 的进程确认策略。"
   (interactive)
-  (let ((buffer (current-buffer))
-        (window (selected-window)))
-    (when-let* ((process (get-buffer-process buffer)))
-      (set-process-query-on-exit-flag process nil))
+  (let ((buffer (current-buffer)) (window (selected-window)))
     (when (kill-buffer buffer)
       (when (and (window-live-p window) (not (one-window-p t)))
         (delete-window window)))))
 
-;; 终端 char/line 模式下 C-q 不再发送裸 C-q，而是直接关闭终端。
-(with-eval-after-load 'term
-  (define-key term-raw-map (kbd "C-q") #'my/term-close)
-  (define-key term-mode-map (kbd "C-q") #'my/term-close)
-  (define-key term-raw-map (kbd "C-S-q") #'my/kill-buffer-hard)
-  (define-key term-mode-map (kbd "C-S-q") #'my/kill-buffer-hard)
-  (define-key term-raw-map (kbd "C-c q") #'my/term-close)
-  (define-key term-mode-map (kbd "C-c q") #'my/term-close))
-
-(global-set-key (kbd "C-`") #'my-eshell-toggle)
-
 (defun my/eshell-always-right ()
-  "总是在右侧新窗口打开 eshell。"
+  "在右侧分屏打开新的 Ghostel 终端。"
   (interactive)
-  (split-window-right)
-  (other-window 1)
-  (eshell))
+  (let ((buffer (my/ghostel--create "*终端*")))
+    (select-window (display-buffer buffer '((display-buffer-in-side-window)
+                                            (side . right) (window-width . 0.5))))))
 
-(global-set-key (kbd "C-c e") #'my/eshell-always-right)
-
-;; ===========================================================================
-;; ansi-term：一个可复用的交互式终端
-;; ===========================================================================
 (defun my/terminal ()
-  "打开或返回内置的交互式终端；已有进程继续运行。"
+  "打开或返回交互式 Ghostel 终端。"
   (interactive)
   (let ((buffer (get-buffer "*Home Terminal*")))
-    (if (and (buffer-live-p buffer) (get-buffer-process buffer)
-             (process-live-p (get-buffer-process buffer)))
-        (switch-to-buffer buffer)
-      (let ((shell (or (getenv "SHELL") shell-file-name "/bin/sh"))
-            (default-directory (if (or (file-remote-p default-directory)
-                                       (not (file-directory-p default-directory)))
-                                   (expand-file-name "~/")
-                                 default-directory)))
-        (unless (file-executable-p shell)
-          (user-error "找不到可执行的 Shell：%s" shell))
-        (when (buffer-live-p buffer)
-          (with-current-buffer buffer
-            (rename-buffer "*Home Terminal (finished)*" t)))
-        (ansi-term shell "Home Terminal")))))
+    (unless (my/ghostel--live-p buffer)
+      (setq buffer (my/ghostel--create "*Home Terminal*")))
+    (pop-to-buffer buffer)))
 
-;; ===========================================================================
-;; 异步 shell 命令：M-!
-;; ===========================================================================
 (defun my/shell-command-async-output (command)
-  "异步执行 COMMAND，把输出写入独立缓冲区并上下分屏显示。"
-  (interactive
-   (list
-    (read-shell-command "Shell command: ")))
-  (let* ((buffer-name (format "*Shell Command: %s*" command))
-         (output-buffer (get-buffer-create buffer-name)))
-    (with-current-buffer output-buffer
-      (setq buffer-read-only nil)
-      (erase-buffer))
-    ;; 异步启动，避免长命令卡住 Emacs。
-    (start-process-shell-command buffer-name output-buffer command)
-    (let ((split-width-threshold nil)   ; 禁止自动左右分屏
-          (split-height-threshold 0))   ; 只要有高度就允许上下分屏
-      (pop-to-buffer output-buffer))
-    (message "Started async process: %s" command)
-    (select-window (get-buffer-window output-buffer))))
+  "用 Ghostel 异步运行 COMMAND。"
+  (interactive (list (read-shell-command "Shell command: ")))
+  (my/ghostel--require)
+  (require 'ghostel-shell-command)
+  (let ((buffer (ghostel-shell-command command)))
+    (pop-to-buffer buffer)))
 
+(global-set-key (kbd "C-`") #'my-eshell-toggle)
+(global-set-key (kbd "C-c e") #'my/eshell-always-right)
 (global-set-key (kbd "M-!") #'my/shell-command-async-output)
+
+;; 交互式调用旧入口时也统一使用 Ghostel；程序内部调用保持原有语义。
+(dolist (command '(eshell shell term ansi-term))
+  (global-set-key (vector 'remap command) #'my/terminal))
+
+(defun my/ghostel-hide-line-numbers ()
+  "终端和编译结果中不显示编辑器行号。"
+  (display-line-numbers-mode -1))
+
+(add-hook 'ghostel-mode-hook #'my/ghostel-hide-line-numbers)
+(add-hook 'ghostel-compile-view-mode-hook #'my/ghostel-hide-line-numbers)
+
+(defun my/ghostel-select-input ()
+  "选中 Ghostel 当前可编辑输入，不选中终端历史输出。"
+  (interactive)
+  (unless (eq ghostel--input-mode 'line)
+    (when (ghostel-alt-screen-p)
+      (user-error "全屏终端程序中请先退出程序，再选择命令输入"))
+    (ghostel-line-mode))
+  (let ((start (and (markerp ghostel--line-input-start)
+                    (marker-position ghostel--line-input-start)))
+        (end (and (markerp ghostel--line-input-end)
+                  (marker-position ghostel--line-input-end))))
+    (unless (and start end) (user-error "终端输入尚未就绪，请稍后重试"))
+    (goto-char end)
+    (push-mark start t t)))
+
+(defun my/ghostel-kill-input-lines (&optional arg)
+  "按现有整行删除规则处理当前输入，保留提示符和历史。"
+  (interactive "p")
+  (unless (eq ghostel--input-mode 'line)
+    (user-error "请先按 C-c C-l 切换到终端行编辑模式"))
+  (let ((start (and (markerp ghostel--line-input-start)
+                    (marker-position ghostel--line-input-start)))
+        (end (and (markerp ghostel--line-input-end)
+                  (marker-position ghostel--line-input-end))))
+    (unless (and start end (<= start (point) end)
+                 (or (not (use-region-p))
+                     (and (<= start (region-beginning)) (<= (region-end) end))))
+      (user-error "请先在当前命令输入中操作"))
+    (save-restriction
+      (narrow-to-region start end)
+      (my/kill-whole-line-or-region arg))))
+
+(with-eval-after-load 'ghostel
+  ;; 行模式让输入成为可选中、可删除的 Emacs 文本。
+  (setq ghostel-initial-input-mode 'line)
+  (put 'ghostel-line-mode-self-insert 'delete-selection t)
+  ;; fish 会把 Ghostel 识别为 Ghostty 并自动启动 tmux；只在此关闭自动启动。
+  (setq ghostel-environment
+        (cons "AUTO_TMUX=off"
+              (cl-remove-if (lambda (entry) (string-match-p "\\`AUTO_TMUX\\(?:=\\|\\'\\)" entry))
+                            ghostel-environment)))
+  ;; 保留用户的窗口、缓冲区、选区快捷键，并保留 C-c C-c 作为终端中断。
+  (dolist (map (list ghostel-mode-map ghostel-semi-char-mode-map
+                     ghostel-char-mode-map ghostel-readonly-mode-map
+                     ghostel-line-mode-map))
+    (dolist (binding '(("C-q" . my/term-close)
+                       ("C-S-q" . my/kill-buffer-hard)
+                       ("C-`" . my-eshell-toggle)
+                       ("C-<left>" . windmove-left)
+                       ("C-<right>" . windmove-right)
+                       ("M-<up>" . windmove-up)
+                       ("M-<down>" . windmove-down)
+                       ("C-<tab>" . my/cycle-buffer-next)
+                       ("C-S-<tab>" . my/cycle-buffer-previous)
+                       ("<backtab>" . tab-line-switch-to-prev-tab)
+                       ("M-S-a" . my/ghostel-select-input)
+                       ("M-A" . my/ghostel-select-input)
+                       ("s-a" . my/ghostel-select-input)
+                       ("C-;" . mark-word)
+                       ("M-S-p" . my/tty-select-previous-line)
+                       ("M-S-n" . my/tty-select-next-line)))
+      (define-key map (kbd (car binding)) (cdr binding))))
+  ;; 这些编辑命令只约束行模式；终端历史和提示符不可删除。
+  (define-key ghostel-line-mode-map (kbd "C-x h") #'my/ghostel-select-input)
+  (define-key ghostel-line-mode-map (kbd "C-c k") #'my/ghostel-kill-input-lines)
+  (define-key ghostel-line-mode-map (kbd "C-S-<backspace>") #'my/ghostel-kill-input-lines)
+  (setq ghostel-readonly-fast-exit nil))
+
+;; 使用 Ghostel 自带集成，保留编译错误解析、跳转和重新编译。
+(when (require 'ghostel-compile nil t)
+  (ghostel-compile-global-mode 1))
+(when (require 'ghostel-shell-command nil t)
+  (ghostel-shell-command-global-mode 1))
 
 ;; ===========================================================================
 ;; 统一工作入口
@@ -146,7 +195,6 @@
 
 (global-set-key (kbd "C-c h t") #'my/terminal)
 (global-set-key (kbd "C-c h r") #'my/recent-files)
-(global-set-key (kbd "C-c SPC") #'my/workflow)
 
 (provide 'init-shell)
 ;;; init-shell.el ends here
