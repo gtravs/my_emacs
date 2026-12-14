@@ -210,28 +210,27 @@
 ;; 关闭缓冲区：C-q / C-S-q
 ;; ===========================================================================
 (defun my-ultimate-kill-buffer-and-window ()
-  "在当前窗口隐藏文件；非文件缓冲区沿用关闭窗口行为。"
+  "在当前窗口隐藏文件，或关闭非文件缓冲区；保留当前窗口。"
   (interactive)
   (if buffer-file-name
       (bury-buffer)
-    (let ((buffer (current-buffer)) (window (selected-window)))
-      (when (kill-buffer buffer)
-        (when (and (window-live-p window) (not (one-window-p t)))
-          (delete-window window))))))
+    (kill-buffer (current-buffer))))
 
 (defun my/kill-buffer-hard ()
   "关闭当前缓冲区、其关联进程及当前分屏；保留 Emacs 的确认提示。"
   (interactive)
-  (let ((buffer (current-buffer))
-        (window (selected-window))
-        (process (get-buffer-process (current-buffer))))
-    (when (kill-buffer buffer)
-      (when (and process (process-live-p process))
-        (delete-process process))
-      (when (and (window-live-p window) (not (one-window-p t)))
-        (delete-window window)))))
+  (unless (and (fboundp 'my/dired-close-paired-windows)
+               (my/dired-close-paired-windows))
+    (let ((buffer (current-buffer))
+          (window (selected-window))
+          (process (get-buffer-process (current-buffer))))
+      (when (kill-buffer buffer)
+        (when (and process (process-live-p process))
+          (delete-process process))
+        (when (and (window-live-p window) (not (one-window-p t)))
+          (delete-window window))))))
 
-;; C-q：温和关闭（同一文件还有其他分屏时只收当前分屏）
+;; C-q：隐藏文件或关闭非文件缓冲区，保留当前窗口。
 ;; C-S-q：关闭缓冲区和关联进程；C-c q 保留给不能区分组合键的终端。
 (global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
 (global-set-key (kbd "C-S-q") #'my/kill-buffer-hard)
@@ -342,6 +341,38 @@
                          (and name (not (string-prefix-p " " name))
                               (not (minibufferp buffer)))))
                      (buffer-list)))
+         ;; 所有浏览器页面共享缓冲区循环中的一个位置；当前页面优先，
+         ;; 离开浏览器后则保留最近访问的页面。
+         (browser (if (derived-mode-p 'egfx-browser-mode)
+                      (current-buffer)
+                    (seq-find (lambda (buffer)
+                                (with-current-buffer buffer
+                                  (derived-mode-p 'egfx-browser-mode)))
+                              available)))
+         (available (if browser
+                        (seq-filter (lambda (buffer)
+                                      (or (eq buffer browser)
+                                          (not (with-current-buffer buffer
+                                                 (derived-mode-p 'egfx-browser-mode)))))
+                                    available)
+                      available))
+         ;; 文件标签属于当前编辑工作区，像浏览器标签一样只占一个位置。
+         (window (selected-window))
+         (tabs (when (and (bound-and-true-p tab-line-mode)
+                          (functionp tab-line-tabs-function))
+                 (seq-filter #'buffer-live-p (funcall tab-line-tabs-function))))
+         (group (if (and (buffer-file-name) (memq (current-buffer) tabs))
+                    tabs
+                  (seq-filter #'buffer-live-p
+                              (window-parameter window 'my-cycle-file-group))))
+         (_ (when group (set-window-parameter window 'my-cycle-file-group group)))
+         (representative (if (memq (current-buffer) group) (current-buffer)
+                           (seq-find (lambda (buffer) (memq buffer group)) available)))
+         (available (if representative
+                        (seq-filter (lambda (buffer)
+                                      (or (eq buffer representative) (not (memq buffer group))))
+                                    available)
+                      available))
          (old (seq-filter (lambda (buffer) (memq buffer available))
                           my/buffer-cycle-order)))
     (setq my/buffer-cycle-order
@@ -364,7 +395,9 @@
             (set-window-parameter
              window 'my-cycle-temporary-buffers
              (cons target (delq target (window-parameter window 'my-cycle-temporary-buffers)))))
-          (switch-to-buffer target))))))
+          (switch-to-buffer target)
+          (when (fboundp 'my/dired-sync-paired-directory)
+            (my/dired-sync-paired-directory window)))))))
 
 (defun my/cycle-buffer-next ()
   "直接切换到下一个缓冲区。"

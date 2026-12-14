@@ -232,10 +232,189 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
     (unless window (user-error "当前窗口太小，无法分屏显示目录"))
     (set-window-buffer window (dired-noselect directory))
     (set-window-parameter window 'my-dired-editor-window editor)
+    (set-window-parameter window 'my-dired-pair-root directory)
+    (set-window-parameter window 'my-dired-pair-side side)
+    (set-window-parameter editor 'my-dired-hidden-panels nil)
     (select-window window)
     (when (eq side 'below)
       (set-window-parameter window 'my-dired-auto-fit t)
-      (my/dired-fit-window window))))
+      (my/dired-fit-window window)
+      (set-window-parameter window 'my-dired-auto-fit nil))
+    (my/dired-sync-paired-directory editor)))
+
+(defun my/dired-associated-windows (editor)
+  "返回当前仍关联到 EDITOR 的目录窗口。"
+  (seq-filter
+   (lambda (window)
+     (and (eq (window-parameter window 'my-dired-editor-window) editor)
+          (with-current-buffer (window-buffer window) (derived-mode-p 'dired-mode))))
+   (window-list (window-frame editor) 'nomini)))
+
+(defun my/dired-hide-associated-windows (editor windows)
+  "暂时收起 EDITOR 的目录 WINDOWS，记住位置与尺寸。"
+  (let ((editor-edges (window-edges editor)) (panels nil))
+    (dolist (window windows)
+      (when (window-live-p window)
+        (let* ((edges (window-edges window))
+               (side (or (window-parameter window 'my-dired-pair-side)
+                         (if (>= (nth 1 edges) (nth 3 editor-edges)) 'below 'right)))
+               (size (if (eq side 'below) (window-total-height window)
+                       (window-total-width window))))
+          (push (list :side side :size size
+                      :directory (with-current-buffer (window-buffer window) default-directory)
+                      :point (window-point window)) panels))))
+    (when panels
+      (set-window-parameter editor 'my-dired-hidden-panels (nreverse panels))
+      (dolist (window windows)
+        (when (window-live-p window) (delete-window window))))))
+
+(defun my/dired-restore-associated-windows (editor directory)
+  "按原位置为 EDITOR 恢复目录窗口，显示 DIRECTORY。"
+  (let ((panels (window-parameter editor 'my-dired-hidden-panels)) (pending nil))
+    (dolist (panel panels)
+      (condition-case err
+          (let* ((side (plist-get panel :side))
+                 (size (plist-get panel :size))
+                 (window (condition-case nil
+                             (split-window editor (- size) side)
+                           (error (split-window editor nil side)))))
+            (condition-case inner
+                (progn
+                  (let ((target (if (eq (my/dired-follow-style editor) 'locked)
+                                    (or (plist-get panel :directory) directory) directory)))
+                    (set-window-buffer window (dired-noselect target))
+                    (when (and (eq (my/dired-follow-style editor) 'locked)
+                               (plist-get panel :point))
+                      (set-window-point window (min (plist-get panel :point)
+                                                    (with-current-buffer (window-buffer window) (point-max))))))
+                  (set-window-parameter window 'my-dired-editor-window editor)
+                  (set-window-parameter window 'my-dired-pair-root directory)
+                  (set-window-parameter window 'my-dired-pair-side side)
+                  (set-window-parameter window 'my-dired-auto-fit nil))
+              (error (when (window-live-p window) (delete-window window))
+                     (signal (car inner) (cdr inner)))))
+        (error (push panel pending)
+               (message "目录分屏暂无法恢复：%s" (error-message-string err)))))
+    (set-window-parameter editor 'my-dired-hidden-panels (nreverse pending))))
+
+(defun my/dired-follow-style (editor)
+  "返回 EDITOR 的目录跟随方式。"
+  (or (window-parameter editor 'my-dired-follow-style) 'file))
+
+(defun my/dired-editor-for-command ()
+  "返回当前关联分屏的编辑窗口。"
+  (let* ((window (selected-window))
+         (candidate (window-parameter window 'my-dired-editor-window))
+         (editor (if (window-live-p candidate) candidate window)))
+    (unless (or (my/dired-associated-windows editor)
+                (window-parameter editor 'my-dired-hidden-panels))
+      (user-error "当前窗口没有关联目录；先使用 C-c 2 或 C-c 3"))
+    editor))
+
+(defun my/dired-target-directory (editor file)
+  "按 EDITOR 的跟随方式计算 FILE 的目录。"
+  (let ((directory (file-name-directory file)))
+    (if (eq (my/dired-follow-style editor) 'project)
+        (or (condition-case nil
+                (progn (require 'project)
+                       (when-let* ((project (project-current nil directory)))
+                         (project-root project)))
+              (error nil)) directory)
+      directory)))
+
+(defun my/dired-locate-file (window file directory)
+  "在 WINDOW 的 DIRECTORY 中定位 FILE 或其顶层目录。"
+  (when (and (equal (file-remote-p file) (file-remote-p directory))
+             (condition-case nil (file-in-directory-p file directory) (error nil)))
+    (let* ((relative (file-relative-name file directory))
+           (first (car (split-string relative "/" t)))
+           (target (and first (expand-file-name first directory))))
+      (when target
+        (with-selected-window window
+          (condition-case nil (dired-goto-file target) (error nil)))))))
+
+(defun my/dired-toggle-follow ()
+  "锁定或恢复当前工作区的目录跟随。"
+  (interactive)
+  (let* ((editor (my/dired-editor-for-command))
+         (style (my/dired-follow-style editor)))
+    (if (eq style 'locked)
+        (set-window-parameter editor 'my-dired-follow-style
+                              (or (window-parameter editor 'my-dired-follow-previous) 'file))
+      (set-window-parameter editor 'my-dired-follow-previous style)
+      (set-window-parameter editor 'my-dired-follow-style 'locked))
+    (my/dired-sync-paired-directory editor)
+    (message "目录%s" (if (eq (my/dired-follow-style editor) 'locked) "已锁定" "已恢复跟随"))))
+
+(defun my/dired-toggle-project-follow ()
+  "在文件所在目录与项目根目录跟随之间切换。"
+  (interactive)
+  (let* ((editor (my/dired-editor-for-command))
+         (style (my/dired-follow-style editor))
+         (next (if (eq style 'project) 'file 'project)))
+    (set-window-parameter editor 'my-dired-follow-style next)
+    (set-window-parameter editor 'my-dired-follow-previous next)
+    (my/dired-sync-paired-directory editor)
+    (message "目录跟随：%s" (if (eq next 'project) "项目根目录（无项目时使用文件目录）" "文件所在目录"))))
+
+(defun my/dired-sync-paired-directory (editor)
+  "文件显示时恢复并同步目录；其他缓冲区显示时收起关联目录。"
+  (when (window-live-p editor)
+    (let* ((file (buffer-file-name (window-buffer editor)))
+           (directory (and file (my/dired-target-directory editor file)))
+           (style (my/dired-follow-style editor))
+           (windows (my/dired-associated-windows editor)))
+      (if (not directory)
+          (my/dired-hide-associated-windows editor windows)
+        (when (window-parameter editor 'my-dired-hidden-panels)
+          (my/dired-restore-associated-windows editor directory)
+          (setq windows (my/dired-associated-windows editor)))
+        (dolist (window windows)
+          (condition-case err
+              (let* ((old (with-current-buffer (window-buffer window) default-directory))
+                     (target (if (eq style 'locked) old directory)))
+                (unless (equal (file-name-as-directory (expand-file-name old))
+                               (file-name-as-directory (expand-file-name target)))
+                  (set-window-buffer window (dired-noselect target)))
+                (set-window-parameter window 'my-dired-pair-root target)
+                (set-window-parameter window 'my-dired-auto-fit nil)
+                (unless (eq style 'locked) (my/dired-locate-file window file target)))
+            (error (message "目录跟随失败：%s" (error-message-string err)))))))))
+
+(defun my/dired-paired-windows (window)
+  "返回 WINDOW 所属的代码窗口及其明确关联的目录窗口。"
+  (let* ((candidate (window-parameter window 'my-dired-editor-window))
+         (editor (if (and (window-live-p candidate)
+                          (with-current-buffer (window-buffer window)
+                            (derived-mode-p 'dired-mode))) candidate window)))
+    (when (and (window-live-p editor) (buffer-file-name (window-buffer editor)))
+      (let ((dirs (my/dired-associated-windows editor)))
+        (when dirs (cons editor dirs))))))
+
+(global-set-key (kbd "C-c d f") #'my/dired-toggle-follow)
+(global-set-key (kbd "C-c d r") #'my/dired-toggle-project-follow)
+
+(defun my/dired-close-paired-windows ()
+  "关闭当前关联的代码和目录分屏；有其他窗口时不影响它们。
+当前文件在其他窗口显示时只收起分屏，否则遵守 `kill-buffer' 的保存确认。
+若没有关联分屏，返回 nil 让调用者执行默认关闭操作。"
+  (let ((pair (my/dired-paired-windows (selected-window))))
+    (when pair
+      (let* ((editor (car pair))
+             (dirs (cdr pair))
+             (buffer (window-buffer editor))
+             (shared (seq-some (lambda (w) (not (eq w editor)))
+                               (get-buffer-window-list buffer nil t))))
+        ;; 先完成可能的保存确认；用户取消时不修改任何窗口。
+        (when (or shared (kill-buffer buffer))
+          (dolist (window dirs)
+            (when (window-live-p window) (delete-window window)))
+          (when (window-live-p editor)
+            (if (one-window-p t (window-frame editor))
+                (when (fboundp 'my/bear-buffer)
+                  (set-window-buffer editor (my/bear-buffer)))
+              (delete-window editor))))
+        t))))
 
 (defun split-window-below-and-switch-to-dired ()
   "在下方分屏显示当前目录。"

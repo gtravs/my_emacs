@@ -23,26 +23,34 @@
 
 (defun my/bear-egaf-bear (size)
   "生成 SIZE 大小的小熊与星光矢量画。"
-  (let ((blink (= (mod my/bear-frame-number 120) 115)))
+  (let* ((blink (= (mod my/bear-frame-number 120) 115))
+         (dancing (eq (alist-get 'music my/bear-live-data) t))
+         (phase (* my/bear-frame-number 0.12))
+         (sway (if dancing (* 8.0 (sin phase)) 0.0))
+         (bounce (if dancing (* 3.0 (- 1.0 (cos (* 2 phase)))) 0.0)))
     (egaf-vector :width size :height size :view-box '(240 240)
       '(:circle :cx 120 :cy 120 :r 106 :stroke "#393345" :line-width 1.0)
       '(:circle :cx 120 :cy 120 :r 92 :stroke "#302d39" :line-width 1.0)
       '(:circle :cx 64 :cy 52 :r 3 :fill "#e6bd86")
       '(:circle :cx 190 :cy 62 :r 4 :fill "#c4a6ee")
       '(:circle :cx 51 :cy 160 :r 2 :fill "#83c8bb")
-      '(:circle :cx 78 :cy 88 :r 21 :fill "#806c64")
-      '(:circle :cx 162 :cy 88 :r 21 :fill "#806c64")
-      '(:circle :cx 78 :cy 88 :r 12 :fill "#b59688")
-      '(:circle :cx 162 :cy 88 :r 12 :fill "#b59688")
-      '(:circle :cx 120 :cy 164 :r 50 :fill "#806a62")
-      '(:circle :cx 120 :cy 116 :r 56 :fill "#997f70")
-      '(:circle :cx 120 :cy 139 :r 23 :fill "#d7bca8")
-      (if blink '(:line :x1 94 :y1 117 :x2 103 :y2 117 :stroke "#392d2e" :line-width 3.0)
-        '(:circle :cx 99 :cy 117 :r 3.5 :fill "#392d2e"))
-      (if blink '(:line :x1 137 :y1 117 :x2 146 :y2 117 :stroke "#392d2e" :line-width 3.0)
-        '(:circle :cx 142 :cy 117 :r 3.5 :fill "#392d2e"))
-      '(:circle :cx 120 :cy 135 :r 4 :fill "#4a3733")
-      '(:line :x1 120 :y1 138 :x2 120 :y2 144 :stroke "#4a3733" :line-width 2.0))))
+      (when dancing
+        (list :circle :cx (+ 75 sway) :cy (- 151 bounce (* 8 (sin phase))) :r 17 :fill "#806a62"))
+      (when dancing
+        (list :circle :cx (+ 165 sway) :cy (- 151 bounce (* -8 (sin phase))) :r 17 :fill "#806a62"))
+      (list :circle :cx (+ 78 sway) :cy (- 88 bounce) :r 21 :fill "#806c64")
+      (list :circle :cx (+ 162 sway) :cy (- 88 bounce) :r 21 :fill "#806c64")
+      (list :circle :cx (+ 78 sway) :cy (- 88 bounce) :r 12 :fill "#b59688")
+      (list :circle :cx (+ 162 sway) :cy (- 88 bounce) :r 12 :fill "#b59688")
+      (list :circle :cx (+ 120 (* 0.5 sway)) :cy (- 164 bounce) :r 50 :fill "#806a62")
+      (list :circle :cx (+ 120 sway) :cy (- 116 bounce) :r 56 :fill "#997f70")
+      (list :circle :cx (+ 120 sway) :cy (- 139 bounce) :r 23 :fill "#d7bca8")
+      (if blink (list :line :x1 (+ 94 sway) :y1 (- 117 bounce) :x2 (+ 103 sway) :y2 (- 117 bounce) :stroke "#392d2e" :line-width 3.0)
+        (list :circle :cx (+ 99 sway) :cy (- 117 bounce) :r 3.5 :fill "#392d2e"))
+      (if blink (list :line :x1 (+ 137 sway) :y1 (- 117 bounce) :x2 (+ 146 sway) :y2 (- 117 bounce) :stroke "#392d2e" :line-width 3.0)
+        (list :circle :cx (+ 142 sway) :cy (- 117 bounce) :r 3.5 :fill "#392d2e"))
+      (list :circle :cx (+ 120 sway) :cy (- 135 bounce) :r 4 :fill "#4a3733")
+      (list :line :x1 (+ 120 sway) :y1 (- 138 bounce) :x2 (+ 120 sway) :y2 (- 144 bounce) :stroke "#4a3733" :line-width 2.0))))
 
 (defun my/bear-egaf-music ()
   "播放音乐时显示柔和的动态均衡器。"
@@ -225,7 +233,7 @@
 (defun my/bear-egaf-render (_app _style width height)
   "按 WIDTH 和 HEIGHT 生成自适应 EGAF 首页。"
   (let* ((wide (>= width 760))
-         (card-width (max 260.0 (min 1000.0 (- width 36.0))))
+         (card-width (max 260.0 (min 1500.0 (- width 64.0))))
          (compact (< height 600))
          (bear-size (if compact 145.0 188.0))
          (fish-size (if compact 145.0 182.0))
@@ -241,7 +249,7 @@
                       (list "网络下载 ↓" (my/bear-live-value 'download) "#83c8bb")
                       (list "网络上传 ↑" (my/bear-live-value 'upload) "#8fbbe9"))))
     (egaf-box :width 'fill :height 'fill :bg "#14151a" :align 'center :justify 'center
-      (egaf-scroll :width card-width :height (max 260.0 (- height 24.0))
+      (egaf-scroll :width card-width :height (max 80.0 (- height 24.0)) :show-scrollbar nil
         (egaf-vstack :width 'fill :padding '(16 4) :gap (if compact 10.0 16.0)
           (egaf-hstack :width 'fill :justify 'between :align 'center
             (egaf-vstack :gap 4.0
@@ -252,7 +260,7 @@
               (egaf-text (my/bear-date-string) :size 11.0 :color "#a9a1b6")))
           (if wide
               (egaf-hstack :width 'fill :gap 16.0 :align 'start
-                (egaf-vstack :width 300.0 :padding '(12 10) :gap 4.0 :align 'center
+                (egaf-vstack :width (min 340.0 (* card-width 0.28)) :padding '(12 10) :gap 4.0 :align 'center
                              :bg "#1c1d26" :border "#343446" :border-width 1.0 :radius 18.0
                   (my/bear-egaf-bear bear-size)
                   (my/bear-egaf-music)
@@ -314,13 +322,43 @@
               (unless (my/bear-egaf-live-p) (error "无法创建 GPU 画布"))
               (my/bear-refresh-system)
               (my/bear-live-start)
-              (egaf-refresh my/bear-egaf-app))
+              (egaf-refresh my/bear-egaf-app)
+              (my/bear-egaf-sync))
           (error
            (when (and my/bear-egaf-app (fboundp 'egaf-unmount))
              (ignore-errors (egaf-unmount my/bear-egaf-app)))
            (setq my/bear-egaf-app nil my/bear-egaf-failed t)
            (message "EGAF 小熊暂不可用，已恢复原主页：%s" (error-message-string err))
            (my/bear-draw)))))))
+
+(defvar my/bear-egaf-deduplicate-timer nil
+  "用于合并重复 Bear 窗口的计时器。")
+
+(defun my/bear-egaf-deduplicate-windows ()
+  "在已有图形主页时，让其他 Bear 分屏恢复先前缓冲区。"
+  (setq my/bear-egaf-deduplicate-timer nil)
+  (when (my/bear-egaf-live-p)
+    (let* ((buffer (get-buffer my/bear-buffer-name))
+           (owner (egaf-app-window my/bear-egaf-app))
+           (windows (and buffer (get-buffer-window-list buffer nil t))))
+      (when (and (window-live-p owner) (memq owner windows))
+        (dolist (window windows)
+          (unless (eq window owner)
+            (let* ((previous (seq-find
+                              (lambda (entry)
+                                (let ((candidate (car entry)))
+                                  (and (buffer-live-p candidate)
+                                       (not (eq candidate buffer))
+                                       (not (string-prefix-p " " (buffer-name candidate))))))
+                              (window-prev-buffers window)))
+                   (replacement (or (car previous) (get-buffer-create "*scratch*"))))
+              (let ((dedicated (window-dedicated-p window)))
+                (unwind-protect
+                    (progn
+                      (when dedicated (set-window-dedicated-p window nil))
+                      (set-window-buffer window replacement))
+                  (when (and dedicated (window-live-p window))
+                    (set-window-dedicated-p window dedicated)))))))))))
 
 (defun my/bear-egaf-sync (&optional _frame)
   "小熊显示时挂载；隐藏时释放 GPU 资源。"
@@ -335,7 +373,12 @@
     (cond
      ((and window (display-graphic-p (window-frame window)) (not my/bear-egaf-failed))
       (unless (or (my/bear-egaf-live-p) (timerp my/bear-egaf-mount-timer))
-        (setq my/bear-egaf-mount-timer (run-with-idle-timer 0.15 nil #'my/bear-egaf-attach))))
+        (setq my/bear-egaf-mount-timer (run-with-idle-timer 0.15 nil #'my/bear-egaf-attach)))
+      (when (and (my/bear-egaf-live-p)
+                 (> (length (get-buffer-window-list (get-buffer my/bear-buffer-name) nil t)) 1)
+                 (not (timerp my/bear-egaf-deduplicate-timer)))
+        (setq my/bear-egaf-deduplicate-timer
+              (run-with-idle-timer 0.01 nil #'my/bear-egaf-deduplicate-windows))))
      ((my/bear-egaf-live-p)
       (my/bear-search-stop)
       (cl-incf my/bear-search-generation)

@@ -104,7 +104,11 @@
 
 ;; 浏览器内沿用当前配置的缓冲区循环，而非覆盖为浏览器标签循环。
 ;; 地址栏不保存访问历史，也不自动恢复上次浏览会话。
-(setq egfx-browser-auto-save-session nil
+;; 原生深色主题优先，避免对浅色网页自动注入动态 CSS；可随时用 G D 恢复。
+;; 固定标签宽度避免切换时地址与标题反复重排。
+(setq egfx-browser-dark-reader nil
+      egfx-browser-tab-style 'fixed
+      egfx-browser-auto-save-session nil
       egfx-browser-restore-session-on-startup nil
       egfx-browser-memory-auto-index nil)
 (defun my/egfx-skip-history (&rest _args)
@@ -128,9 +132,33 @@
   (unless (advice-member-p #'my/egfx-no-url-input-history 'egfx-browser--omnibar-read)
     (advice-add 'egfx-browser--omnibar-read :around #'my/egfx-no-url-input-history)))
 
+(defun my/egfx-browser-quit-all ()
+  "关闭所有浏览器标签、释放视图并收起当前分屏。"
+  (interactive)
+  (unless (derived-mode-p 'egfx-browser-mode)
+    (user-error "请在内嵌浏览器中使用"))
+  (let ((window (selected-window)))
+    ;; 包含固定标签；浏览器的 kill-buffer-hook 会释放每个原生 WebView。
+    (egfx-browser-close-all t)
+    (when (egfx-browser--all-buffers)
+      (user-error "仍有浏览器标签未关闭，请检查提示后重试"))
+    ;; 不将这些标签留在关闭标签恢复列表中。
+    (setq egfx-browser--closed-tabs nil)
+    (when (fboundp 'egfx-browser-server-disconnect)
+      (egfx-browser-server-disconnect))
+    (when (and (window-live-p window) (not (one-window-p t)))
+      (delete-window window))
+    (message "浏览器已关闭")))
+
 (with-eval-after-load 'egfx-browser
+  ;; 浏览器标签循环和普通缓冲区循环各用一组键。
+  (dolist (key '("<backtab>" "S-<tab>" "<iso-lefttab>"))
+    (define-key egfx-browser-mode-map (kbd key) #'egfx-browser-tab-next))
   (define-key egfx-browser-mode-map (kbd "C-<tab>") #'my/cycle-buffer-next)
-  (define-key egfx-browser-mode-map (kbd "C-S-<tab>") #'my/cycle-buffer-previous))
+  (define-key egfx-browser-mode-map (kbd "C-S-<tab>") #'my/cycle-buffer-previous)
+  (define-key egfx-browser-mode-map (kbd "C-<iso-lefttab>") #'my/cycle-buffer-previous)
+  (define-key egfx-browser-mode-map (kbd "C-q") #'egfx-browser-close)
+  (define-key egfx-browser-mode-map (kbd "C-S-q") #'my/egfx-browser-quit-all))
 
 ;; EGFX 入口按需加载。
 (use-package egfx-browser

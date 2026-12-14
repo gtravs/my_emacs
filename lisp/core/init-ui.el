@@ -40,6 +40,19 @@
   :config (setq doom-modeline-height 25))
 
 ;; ===========================================================================
+;; 活跃分屏使用低饱和细边框；单窗口保持简洁。
+(use-package selected-window-accent-mode
+  :ensure t
+  :custom
+  (selected-window-accent-custom-color "#748496")
+  (selected-window-accent-mode-style 'subtle)
+  (selected-window-accent-fringe-thickness 2)
+  (selected-window-accent-smart-borders t)
+  (selected-window-accent-tiling-outline nil)
+  :config
+  (when (display-graphic-p) (selected-window-accent-mode 1)))
+
+;; ===========================================================================
 ;; 文件标签：每个窗口独立，使用内置 tab-line。
 ;; ===========================================================================
 (require 'tab-line)
