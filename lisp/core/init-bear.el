@@ -452,5 +452,8 @@
 (add-hook 'window-buffer-change-functions #'my/bear-update-visibility)
 (add-hook 'window-size-change-functions #'my/bear-window-size-changed)
 (setq initial-buffer-choice #'my/bear-initial-buffer)
+;; EGAF 图形版主页与主页内嵌搜索（此前忘记同步的模块）。
+(require 'init-bear-egaf nil t)
+
 (provide 'init-bear)
 ;;; init-bear.el ends here
