@@ -69,22 +69,63 @@
                       (push (my/launcher-app-entry path) apps)))))
               (sort apps (lambda (a b) (string-lessp (car a) (car b))))))))
 
+(defvar my/launcher-app-localized-cache (make-hash-table :test #'equal)
+  "缓存应用包的中文显示名称。")
+
+(defun my/launcher-app-localized-name (path)
+  "读取应用 PATH 的简体中文显示名称；未提供时返回 nil。"
+  (let ((cached (gethash path my/launcher-app-localized-cache 'not-cached)))
+    (if (not (eq cached 'not-cached)) cached
+      (let ((name
+             (catch 'found
+               (dolist (locale '("zh-Hans" "zh_CN" "zh-Hans-CN" "zh-CN"))
+                 (let ((file (expand-file-name
+                              (concat "Contents/Resources/" locale ".lproj/InfoPlist.strings") path)))
+                   (when (file-readable-p file)
+                     (condition-case nil
+                         (with-temp-buffer
+                           (insert-file-contents file)
+                           (goto-char (point-min))
+                           (when (re-search-forward
+                                  "\"CFBundle\\(?:DisplayName\\|Name\\)\"[[:space:]]*=[[:space:]]*\"\\([^\"]+\\)\""
+                                  nil t)
+                             (throw 'found (match-string-no-properties 1)))
+                           (goto-char (point-min))
+                           (when (re-search-forward
+                                  "<key>CFBundle\\(?:DisplayName\\|Name\\)</key>[[:space:]]*<string>\\([^<]+\\)</string>"
+                                  nil t)
+                             (throw 'found (match-string-no-properties 1))))
+                       (error nil))))))))
+        (puthash path name my/launcher-app-localized-cache)
+        name))))
+
 (defun my/launcher-app-items ()
-  "优先按名称匹配；同名应用显示路径以便区分。"
-  (let ((counts (make-hash-table :test #'equal)) (apps (my/launcher-apps)))
-    (dolist (item apps) (puthash (car item) (1+ (gethash (car item) counts 0)) counts))
+  "使用应用中文显示名及包名；同名应用附上所在目录。"
+  (let* ((apps (my/launcher-apps))
+         (named (mapcar (lambda (item)
+                          (let* ((base (car item)) (path (cdr item))
+                                 (local (my/launcher-app-localized-name path)))
+                            (cons (if (and (stringp local) (not (string-empty-p local))
+                                           (not (string-equal (downcase local) (downcase base))))
+                                      (format "%s · %s" local base)
+                                    base)
+                                  path)))
+                        apps))
+         (counts (make-hash-table :test #'equal)))
+    (dolist (item named) (puthash (car item) (1+ (gethash (car item) counts 0)) counts))
     (mapcar (lambda (item)
               (if (> (gethash (car item) counts) 1)
                   (cons (format "%s · %s" (car item)
                                 (abbreviate-file-name (file-name-directory (cdr item))))
                         (cdr item))
                 item))
-            apps)))
+            named)))
 
 (defun my/launcher-refresh-apps ()
   "清除应用缓存，以便下次搜索时发现新安装的应用。"
   (interactive)
   (setq my/launcher-app-cache nil my/launcher-app-index-time 0)
+  (clrhash my/launcher-app-localized-cache)
   (my/launcher-apps)
   (my/launcher-index-apps)
   (message "正在后台更新应用列表"))

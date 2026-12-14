@@ -31,6 +31,15 @@
   (expand-file-name "assets/" (file-name-directory (or load-file-name buffer-file-name)))
   "欢迎页资源目录。")
 
+(defun my/bear-prevent-eval-buffer (original &rest args)
+  "防止将 Bear 展示内容作为 Lisp 执行，其他缓冲区保持原样。"
+  (if (derived-mode-p 'my/bear-mode)
+      (user-error "小熊主页不是 Lisp 文件；请先打开要执行的 Lisp 文件")
+    (apply original args)))
+
+(unless (advice-member-p #'my/bear-prevent-eval-buffer 'eval-buffer)
+  (advice-add 'eval-buffer :around #'my/bear-prevent-eval-buffer))
+
 (defvar my/bear-mode-map (make-sparse-keymap) "小熊欢迎页快捷键。")
 (set-keymap-parent my/bear-mode-map special-mode-map)
 (dolist (key '("s" "t" "r" "m" "SPC" "RET"))
@@ -42,6 +51,7 @@
 
 (define-derived-mode my/bear-mode special-mode "Bear"
   "小熊时钟；空格、回车或点击木鱼敲击，r 重置计数。"
+  (setq-local lexical-binding t)
   (setq-local cursor-type nil mode-line-format nil header-line-format nil
               show-trailing-whitespace nil truncate-lines t)
   (display-line-numbers-mode -1))
@@ -284,50 +294,24 @@
      cols 'shadow)))
 
 (defun my/bear-draw ()
-  "根据窗口尺寸绘制时钟、小熊和小游戏入口。"
-  (when-let* ((buffer (get-buffer my/bear-buffer-name)))
-    (let* ((window (get-buffer-window buffer t))
-           (frame (if window (window-frame window) (selected-frame)))
-           (graphical (and (display-graphic-p frame) (image-type-available-p 'svg)))
-           (cols (if window (window-body-width window) 80))
-           (rows (if window (window-body-height window) 24))
-           (pixel-width (if window (window-body-width window t) 620))
-           (pixel-height (if window (window-body-height window t) 480))
-           (image-width (max 1 (min 620 (- pixel-width 20) (floor (* pixel-height 0.95)))))
-           (image-height (max 1 (floor (* image-width (/ 330.0 620)))))
-           (image-cols (ceiling (/ (float image-width) (max 1 (frame-char-width frame)))))
-           (image-rows (ceiling (/ (float image-height) (max 1 (frame-char-height frame)))))
-           (graphical (and graphical (>= pixel-width 240) (>= pixel-height 180)))
-           (content-rows (if graphical
-                             (+ image-rows 5
-                                (ceiling (/ (* (min 205 (floor (* pixel-height 0.30))) (/ 240.0 360))
-                                            (max 1 (frame-char-height frame))))
-                                (ceiling (/ (* (min 620 (- pixel-width 30) (floor (* pixel-height 0.95))) (/ 235.0 620))
-                                            (max 1 (frame-char-height frame)))))
-                           13))
-           (top (max 0 (/ (- rows content-rows) 2)))
-           (inhibit-read-only t)
-           (old-point (with-current-buffer buffer (point))))
+  "显示小熊主页；图形界面下直接使用 EGAF，不再先绘制旧版文本页面。"
+  (interactive)
+  (cond
+   ((and (display-graphic-p)
+         (fboundp 'my/bear-egaf-sync)
+         (not (and (boundp 'my/bear-egaf-failed) my/bear-egaf-failed)))
+    ;; 清掉旧页面（如果有），让窗口先空着，随后由 EGAF 画布直接显示。
+    (when-let* ((buffer (get-buffer my/bear-buffer-name)))
       (with-current-buffer buffer
-        (erase-buffer)
-        (insert (make-string top ?\n))
-        (if graphical
-            (progn
-              (insert (make-string (max 0 (/ (- cols image-cols) 2)) ?\s))
-              (setq-local my/bear-hero-marker (copy-marker (point))
-                          my/bear-hero-size (cons image-width image-height))
-              (insert-image (my/bear-hero-image image-width image-height))
-              (insert "\n\n"))
-          (my/bear--center-line (format-time-string "%H:%M") cols '(:height 1.5 :weight bold))
-          (my/bear--center-line (my/bear-date-string) cols 'shadow)
-          (insert "\n")
-          (my/bear--center-line "  *  ʕ •ᴥ• ʔ  *" cols 'font-lock-comment-face)
-          (insert "\n"))
-        (my/bear--draw-muyu cols frame pixel-width pixel-height graphical)
-        (when (>= rows 20)
-          (my/bear--draw-system cols frame pixel-width pixel-height graphical))
-        (goto-char (min old-point (point-max)))
-        (set-buffer-modified-p nil)))))
+        (let ((inhibit-read-only t)) (erase-buffer))))
+    (my/bear-egaf-sync))
+   (t
+    ;; 没有图形界面或 EGAF 不可用：只给一行提示，不再输出旧版页面内容。
+    (when-let* ((buffer (get-buffer my/bear-buffer-name)))
+      (let ((inhibit-read-only t))
+        (with-current-buffer buffer
+          (erase-buffer)
+          (insert "\n\n  小熊主页（EGAF）需要图形界面。\n")))))))
 
 (defun my/muyu-play-sound ()
   "异步播放木鱼声音；没有音频播放器时保留计数功能。"
