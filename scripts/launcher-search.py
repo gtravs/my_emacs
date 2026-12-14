@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Search Spotlight and prioritize exact names and useful local paths."""
 import os
+import re
 import subprocess
 import sys
 
@@ -21,13 +22,23 @@ def main():
     root, query = sys.argv[1:]
     if len(query.strip()) < 2:
         return 0
+    # Spotlight's -name treats punctuation as token separators: .md can
+    # otherwise match mdutil and other unrelated names.  A suffix query uses
+    # the filename metadata predicate and is checked again after lookup.
+    suffix_match = re.fullmatch(r"\*?(\.[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*)", query.strip())
+    suffix = suffix_match.group(1).casefold() if suffix_match else None
+    lookup = ['kMDItemFSName == "*%s"cd' % suffix] if suffix else ['-name', query]
     try:
-        result = subprocess.run(['/usr/bin/mdfind', '-onlyin', root, '-name', query],
+        result = subprocess.run(['/usr/bin/mdfind', '-onlyin', root] + lookup,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 text=True, encoding='utf-8', errors='replace', timeout=12)
     except (OSError, subprocess.TimeoutExpired):
         return 1
     paths = list(dict.fromkeys(result.stdout.splitlines()))[:30000]
+    if suffix:
+        paths = [path for path in paths
+                 if os.path.basename(path).casefold().endswith(suffix)
+                 and not os.path.isdir(path)]
     home = os.path.expanduser('~').rstrip('/')
     paths.sort(key=lambda path: rank(path, query, home))
     for path in paths[:2000]:

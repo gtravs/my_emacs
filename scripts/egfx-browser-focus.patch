@@ -1,0 +1,18 @@
+--- a/native/egfx_webview_macos.m
++++ b/native/egfx_webview_macos.m
+@@ -1215,2 +1215,5 @@
+-			(!has_cmd && has_ctrl && !has_opt && ([ch isEqualToString:@"x"] || ev.keyCode == 48))
+-			|| (!has_cmd && !has_ctrl && has_opt && [ch isEqualToString:@"x"]);
++			(!has_cmd && has_ctrl && !has_opt
++			 && ([ch isEqualToString:@"x"] || [ch isEqualToString:@"c"]
++			     || ev.keyCode == 48 || (!has_shift && (ev.keyCode == 123 || ev.keyCode == 124))))
++			|| (!has_cmd && !has_ctrl && has_opt
++			    && ([ch isEqualToString:@"x"] || (!has_shift && (ev.keyCode == 125 || ev.keyCode == 126))));
+@@ -1737,2 +1740,5 @@
+-			(!has_cmd && has_ctrl && !has_opt && ([ch isEqualToString:@"x"] || ev.keyCode == 48))
+-			|| (!has_cmd && !has_ctrl && has_opt && [ch isEqualToString:@"x"]);
++			(!has_cmd && has_ctrl && !has_opt
++			 && ([ch isEqualToString:@"x"] || [ch isEqualToString:@"c"]
++			     || ev.keyCode == 48 || (!has_shift && (ev.keyCode == 123 || ev.keyCode == 124))))
++			|| (!has_cmd && !has_ctrl && has_opt
++			    && ([ch isEqualToString:@"x"] || (!has_shift && (ev.keyCode == 125 || ev.keyCode == 126))));

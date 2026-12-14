@@ -440,6 +440,48 @@
 (put 'scroll-left 'disabled nil)
 
 ;; ===========================================================================
+;; 整行删除 / 按内容删行
+;; ===========================================================================
+;; C-S-<backspace> 已绑定 kill-whole-line（删除当前整行，含换行）。
+(defun my/kill-whole-line-or-region (&optional arg)
+  "删除整行：有选区时删除选区覆盖的所有整行，否则删除当前行。
+带前缀参数 ARG 时删除从当前行开始的 ARG 行。"
+  (interactive "p")
+  (if (use-region-p)
+      (let* ((beg (save-excursion
+                    (goto-char (region-beginning))
+                    (line-beginning-position)))
+             (end (save-excursion
+                    (goto-char (region-end))
+                    ;; 选区终点正好落在下一行行首：下界就是该位置，
+                    ;; 前一行的换行已经包含在范围内，不要再 +1。
+                    (if (and (> (region-end) (region-beginning))
+                             (= (region-end) (line-beginning-position)))
+                        (point)
+                      ;; 否则取本行行尾，并连同行尾换行一起删。
+                      (min (1+ (line-end-position)) (point-max))))))
+        (kill-region beg end))
+    (kill-whole-line arg)))
+
+(defun my/flush-lines-region-or-buffer (regexp)
+  "删除匹配 REGEXP 的整行；有选区时只处理选区，否则处理整个缓冲区。"
+  (interactive (list (read-regexp "删除匹配行（正则）: ")))
+  (let ((beg (if (use-region-p) (region-beginning) (point-min)))
+        (end (if (use-region-p) (region-end) (point-max))))
+    (flush-lines regexp beg end t)))
+
+(defun my/keep-lines-region-or-buffer (regexp)
+  "只保留匹配 REGEXP 的整行，其余行删除；有选区时只处理选区，否则整个缓冲区。"
+  (interactive (list (read-regexp "只保留匹配行（正则）: ")))
+  (let ((beg (if (use-region-p) (region-beginning) (point-min)))
+        (end (if (use-region-p) (region-end) (point-max))))
+    (keep-lines regexp beg end t)))
+
+(global-set-key (kbd "C-c k") #'my/kill-whole-line-or-region)    ; 删除整行（选区=多行）
+(global-set-key (kbd "C-c F") #'my/flush-lines-region-or-buffer) ; 按内容删行
+(global-set-key (kbd "C-c K") #'my/keep-lines-region-or-buffer)  ; 按内容删掉不匹配的行
+
+;; ===========================================================================
 ;; which-key：内置，改为手动触发，避免打断输入
 ;; ===========================================================================
 (use-package which-key
@@ -457,6 +499,51 @@
   :ensure nil
   :config
   (setq xref-show-definitions-function #'xref-show-definitions-completing-read))
+
+;;; Whole-buffer replacements and line duplication -*- lexical-binding: t; -*-
+(defun my/query-replace-buffer-or-region (&optional arg)
+  "Query replace in the active region, or from the beginning of the buffer."
+  (interactive "*P")
+  (unless (use-region-p) (goto-char (point-min)))
+  (let ((current-prefix-arg arg)) (call-interactively #'query-replace)))
+
+(defun my/query-replace-regexp-buffer-or-region (&optional arg)
+  "Query replace regexp in the active region, or from the beginning."
+  (interactive "*P")
+  (unless (use-region-p) (goto-char (point-min)))
+  (let ((current-prefix-arg arg)) (call-interactively #'query-replace-regexp)))
+
+(global-set-key (kbd "M-%") #'my/query-replace-buffer-or-region)
+(global-set-key (kbd "C-M-%") #'my/query-replace-regexp-buffer-or-region)
+(global-set-key (kbd "M-S-%") #'my/query-replace-regexp-buffer-or-region)
+(global-set-key (kbd "C-c d l") #'duplicate-dwim)
+
+;; 中文快捷键手册和当前环境的动态命令查询。
+(defconst my/key-guide-file (expand-file-name "docs/快捷键手册.md" my/emacs-dir)
+  "个人 Emacs 中文快捷键手册。")
+(defun my/key-guide-open ()
+  "打开个人中文快捷键手册。"
+  (interactive)
+  (unless (file-readable-p my/key-guide-file)
+    (user-error "找不到快捷键手册：%s" my/key-guide-file))
+  (find-file my/key-guide-file))
+(defun my/key-guide-search ()
+  "打开中文快捷键手册并搜索。"
+  (interactive)
+  (my/key-guide-open)
+  (call-interactively (if (fboundp 'consult-line) #'consult-line #'isearch-forward)))
+(defun my/key-guide-all-bindings ()
+  "列出当前缓冲区生效的所有快捷键。"
+  (interactive)
+  (call-interactively #'describe-bindings))
+(defun my/key-guide-all-commands ()
+  "搜索当前 Emacs 已知的全部命令，包括内置与插件命令。"
+  (interactive)
+  (call-interactively #'apropos-command))
+(global-set-key (kbd "C-c h h") #'my/key-guide-open)
+(global-set-key (kbd "C-c h s") #'my/key-guide-search)
+(global-set-key (kbd "C-c h a") #'my/key-guide-all-bindings)
+(global-set-key (kbd "C-c h c") #'my/key-guide-all-commands)
 
 (provide 'init-editing)
 ;;; init-editing.el ends here

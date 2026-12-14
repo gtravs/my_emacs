@@ -34,3 +34,7 @@ eln-cache/
 /elpa.backup*/
 /tree-sitter/
 .DS_Store
+
+# 浏览器历史、配置数据库与调试 REPL 历史仅保存在本机
+/egfx-browser/
+/dap-ui-repl-*-history

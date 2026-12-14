@@ -223,6 +223,11 @@
     (user-error "分屏功能尚未加载"))
   (my/open-selected-in-split value kind))
 
+(defun my/launcher-suffix-dispatch (component _index _total)
+  "让独立的文件后缀 COMPONENT 精确匹配名称末尾。"
+  (when (string-match "\\`\\*?\\(\\.[[:alnum:]_+-]+\\(?:\\.[[:alnum:]_+-]+\\)*\\)\\'" component)
+    (cons 'orderless-regexp (concat (regexp-quote (match-string 1 component)) "$"))))
+
 (defun my/launcher ()
   "搜索应用、文件、项目、缓冲区和 Emacs 命令。"
   (interactive)
@@ -231,8 +236,13 @@
   (when (> (- (float-time) my/launcher-app-index-time) 300)
     (my/launcher-index-apps))
   (let* ((consult-async-split-style 'none)
+         (orderless-style-dispatchers
+          (cons #'my/launcher-suffix-dispatch orderless-style-dispatchers))
          (sources
           (list
+           (list :name "帮助" :narrow ?h :category 'command
+                 :items (lambda () '("快捷键手册" "搜索快捷键" "所有快捷键" "搜索命令"))
+                 :kind 'help)
            (list :name "常用位置" :narrow ?d :category 'file
                  :items #'my/launcher-fast-paths :kind 'file)
            (list :name "应用" :narrow ?a :category 'application
@@ -262,6 +272,11 @@
       (my/launcher-raycast-search my/launcher-raycast-query))
     (when value
       (pcase kind
+        ('help (pcase value
+                 ("快捷键手册" (my/key-guide-open))
+                 ("搜索快捷键" (my/key-guide-search))
+                 ("所有快捷键" (my/key-guide-all-bindings))
+                 ("搜索命令" (my/key-guide-all-commands))))
         ('app (my/launcher-app-action value))
         ('buffer (my/launcher-open-location value 'buffer))
         ((or 'file 'project) (my/launcher-open-location value 'file))

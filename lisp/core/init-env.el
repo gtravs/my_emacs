@@ -46,7 +46,9 @@
       '(("gnu"    . "https://elpa.gnu.org/packages/")
         ("melpa"  . "https://melpa.org/packages/")
         ("nongnu" . "https://elpa.nongnu.org/nongnu/")
-        ("org"    . "https://orgmode.org/elpa/")))
+        ("org"    . "https://orgmode.org/elpa/")
+        ("egfx"   . "https://emacs-gfx.github.io/packages/")
+        ("etaf"   . "https://etaf.top/packages/")))
 
 (package-initialize)
 

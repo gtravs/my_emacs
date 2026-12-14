@@ -9,6 +9,11 @@
 (defvar my/bear-buffer-name "*bear*" "小熊欢迎页缓冲区名。")
 (defvar my/bear-timer nil "欢迎页可见时的刷新计时器。")
 (defvar my/bear-frame-number 0 "小熊动画帧。")
+(defvar my/bear-music-timer nil "音乐动画计时器。")
+(defvar my/bear-hero-cache (make-hash-table :test #'equal) "缓存小熊动画帧。")
+(defvar-local my/bear-hero-marker nil "小熊图像在缓冲区中的位置。")
+(defvar-local my/bear-hero-size nil "小熊图像尺寸。")
+
 (defvar my/muyu-count 0 "本次 Emacs 会话中敲木鱼的次数。")
 (defvar my/muyu-last-knock 0 "最近一次敲击的时间。")
 (defvar my/muyu-animation-timer nil "木棒回弹计时器。")
@@ -17,6 +22,10 @@
 (defvar my/bear-system-data nil "最近一次读取的本机系统信息。")
 (defvar my/bear-system-updated 0 "最近一次发起系统信息读取的时间。")
 (defvar my/bear-system-process nil "异步读取本机系统信息的进程。")
+(defvar my/bear-live-data nil "最近一次 CPU、网络和音乐状态采样。")
+(defvar my/bear-live-process nil "实时状态采样进程。")
+(defvar my/bear-live-last-start 0 "采样进程最近启动时间。")
+
 
 (defvar my/bear-assets-directory
   (expand-file-name "assets/" (file-name-directory (or load-file-name buffer-file-name)))
@@ -54,14 +63,29 @@
     (svg-text svg date :x 310 :y 99 :text-anchor "middle"
               :fill "#a69cb8" :font-size 18 :font-family "Iosevka, monospace")
     ;; 呼吸星光：随小熊动画缓慢变化，不影响输入。
-    (let* ((phase (mod my/bear-frame-number 8))
-           (bright (if (< phase 4) "#d3a6fa" "#7fc4c2")))
+    (let* ((phase (mod my/bear-frame-number 24))
+           (bright (if (< phase 12) "#d3a6fa" "#7fc4c2")))
       (dolist (star '((100 75 2) (130 130 1) (485 85 2) (520 150 1)
                       (92 235 1) (520 250 2) (245 125 1) (389 119 1)))
         (svg-circle svg (nth 0 star) (nth 1 star) (nth 2 star)
                     :fill bright :opacity 0.75))
       (svg-circle svg 310 209 78 :fill "none" :stroke bright :stroke-width 1 :opacity 0.16)
       (svg-circle svg 310 209 91 :fill "none" :stroke "#e6b979" :stroke-width 1 :opacity 0.08))
+    ;; 音乐应用正在输出时，显示轻柔变化的音符和均衡器装饰。
+    ;; 这是播放状态驱动的装饰动画，不读取或分析声音内容。
+    (when (eq (alist-get 'music my/bear-live-data) t)
+      (let ((colors ["#c4a6ee" "#83c8bb" "#e6bd86" "#8fbbe9"]))
+        (dotimes (i 7)
+          (let* ((height (+ 7 (round (* 8 (+ 1 (sin (+ (* (/ float-pi 12) (mod my/bear-frame-number 24)) (* i 0.8))))))))
+                 (color (aref colors (mod i 4))))
+            (svg-rectangle svg (+ 62 (* i 9)) (- 263 height) 5 height
+                           :rx 2 :fill color :opacity 0.8)
+            (svg-rectangle svg (+ 500 (* i 9)) (- 263 height) 5 height
+                           :rx 2 :fill color :opacity 0.8)))
+        (svg-text svg "♪" :x 128 :y (+ 180 (round (* 3 (sin (* (/ float-pi 12) (mod my/bear-frame-number 24))))))
+                  :fill "#c4a6ee" :font-size 22 :font-family "sans-serif")
+        (svg-text svg "♫" :x 476 :y (- 180 (round (* 3 (sin (* (/ float-pi 12) (mod my/bear-frame-number 24))))))
+                  :fill "#83c8bb" :font-size 19 :font-family "sans-serif")))
     ;; 星星、月亮与植物沿用主题的低饱和配色。
     (svg-circle svg 419 157 15 :fill "#e6b979")
     (svg-circle svg 425 151 14 :fill "#161617")
@@ -90,6 +114,54 @@
     (svg-ellipse svg 310 226 5 3 :fill "#4a3733")
     (svg-rectangle svg 309 229 2 5 :fill "#4a3733")
     (svg-image svg :ascent 'center :width width :height height)))
+
+(defun my/bear-hero-image (width height)
+  "返回按尺寸和音乐动画状态缓存的小熊图片。"
+  (let* ((music (eq (alist-get 'music my/bear-live-data) t))
+         (blink (= (mod my/bear-frame-number 120) 115))
+         (key (list (format-time-string "%Y%m%d%H%M") width height music blink
+                    (mod my/bear-frame-number 24)))
+         (cached (gethash key my/bear-hero-cache)))
+    (or cached
+        (progn
+          (when (> (hash-table-count my/bear-hero-cache) 64)
+            (clrhash my/bear-hero-cache))
+          (let ((image (my/bear-svg blink width height)))
+            (puthash key image my/bear-hero-cache)
+            image)))))
+
+(defun my/bear-animate ()
+  "只刷新小熊图像，不重绘木鱼和系统信息。"
+  (let* ((buffer (get-buffer my/bear-buffer-name))
+         (window (and buffer (get-buffer-window buffer t))))
+    (if (and window (eq (alist-get 'music my/bear-live-data) t))
+        (with-current-buffer buffer
+          (when (and (markerp my/bear-hero-marker)
+                     (marker-position my/bear-hero-marker) my/bear-hero-size)
+            (cl-incf my/bear-frame-number)
+            (let ((inhibit-read-only t)
+                  (pos (marker-position my/bear-hero-marker)))
+              (when (< pos (point-max))
+                (with-silent-modifications
+                  (put-text-property pos (1+ pos) 'display
+                                     (my/bear-hero-image (car my/bear-hero-size)
+                                                         (cdr my/bear-hero-size))))
+                (force-window-update buffer)))))
+      (my/bear-stop-animation))))
+
+(defun my/bear-stop-animation ()
+  "停止音乐动画计时器。"
+  (when (timerp my/bear-music-timer) (cancel-timer my/bear-music-timer))
+  (setq my/bear-music-timer nil))
+
+(defun my/bear-sync-animation ()
+  "根据播放状态启动或停止局部动画。"
+  (if (and (eq (alist-get 'music my/bear-live-data) t)
+           (get-buffer-window my/bear-buffer-name t)
+           (display-graphic-p (window-frame (get-buffer-window my/bear-buffer-name t))))
+      (unless (timerp my/bear-music-timer)
+        (setq my/bear-music-timer (run-with-timer 0 0.067 #'my/bear-animate)))
+    (my/bear-stop-animation)))
 
 (defun my/bear--center-line (text width &optional face)
   "按 WIDTH 居中插入 TEXT。"
@@ -125,24 +197,65 @@
                                           (json-parse-string output :object-type 'alist))
                                   (error nil))))))))))
 
+(defun my/bear-live-start ()
+  "仅在欢迎页可见时启动实时采样；失败时限制重试频率。"
+  (let ((helper (expand-file-name "scripts/bear-live.py" user-emacs-directory)))
+    (when (and (get-buffer-window my/bear-buffer-name t)
+               (eq system-type 'darwin) (file-readable-p helper)
+               (not (and my/bear-live-process (process-live-p my/bear-live-process)))
+               (> (- (float-time) my/bear-live-last-start) 10))
+      (setq my/bear-live-last-start (float-time))
+      (let ((pending ""))
+        (setq my/bear-live-process
+              (make-process :name "bear-live" :buffer nil :noquery t
+                            :command (list "/usr/bin/python3" helper)
+                            :filter
+                            (lambda (_process chunk)
+                              (setq pending (concat pending chunk))
+                              (let ((parts (split-string pending "\n")))
+                                (setq pending (car (last parts)))
+                                (dolist (line (butlast parts))
+                                  (condition-case nil
+                                      (progn
+                                        (setq my/bear-live-data
+                                              (json-parse-string line :object-type 'alist
+                                                                 :false-object nil :null-object nil))
+                                        (my/bear-sync-animation))
+                                    (error nil)))))))))))
+
+(defun my/bear-live-stop ()
+  "欢迎页不可见时停止实时采样。"
+  (my/bear-stop-animation)
+  (when (and my/bear-live-process (process-live-p my/bear-live-process))
+    (delete-process my/bear-live-process))
+  (setq my/bear-live-process nil my/bear-live-data nil my/bear-live-last-start 0))
+
+(defun my/bear-live-value (key)
+  "返回缓存的实时状态 KEY。"
+  (let ((value (alist-get key my/bear-live-data)))
+    (if (and (stringp value) (not (string-empty-p value))) value "--")))
+
 (defun my/bear-system-value (key)
   "从缓存获取 KEY 对应的系统信息，缺失时显示占位。"
   (let ((value (alist-get key my/bear-system-data)))
     (if (and (stringp value) (not (string-empty-p value))) value "--")))
 
 (defun my/bear-system-svg (width)
-  "绘制系统负载、内存、磁盘、网络、电量及运行时长。"
+  "绘制 CPU、网络、内存、磁盘及其他系统状态。"
   (require 'svg)
-  (let* ((svg (svg-create 620 160 :viewBox "0 0 620 160"))
+  (let* ((svg (svg-create 620 235 :viewBox "0 0 620 235"))
          (load (condition-case nil (format "%.2f" (/ (float (car (load-average))) 100.0)) (error "--")))
          (iface (my/bear-system-value 'interface))
          (ip-label (if (equal iface "--") "本机 IPv4" (concat "本机 IPv4 · " iface)))
-         (items `((10 8 "系统负载 · 1分钟" ,load "#c4a6ee")
+         (items `((10 8 "CPU 使用率" ,(my/bear-live-value 'cpu) "#c4a6ee")
                   (216 8 "内存可用 · 估算" ,(my/bear-system-value 'memory) "#83c8bb")
                   (422 8 "磁盘可用" ,(my/bear-system-value 'disk) "#e6bd86")
                   (10 83 ,ip-label ,(my/bear-system-value 'ip) "#8fbbe9")
                   (216 83 "电池电量" ,(my/bear-system-value 'battery) "#e6bd86")
-                  (422 83 "系统运行" ,(my/bear-system-value 'uptime) "#d2a8dc"))))
+                  (422 83 "系统运行" ,(my/bear-system-value 'uptime) "#d2a8dc")
+                  (10 158 "系统负载 · 1分钟" ,load "#b7a9e5")
+                  (216 158 "网络下载 ↓" ,(my/bear-live-value 'download) "#83c8bb")
+                  (422 158 "网络上传 ↑" ,(my/bear-live-value 'upload) "#8fbbe9"))))
     (dolist (item items)
       (let ((x (nth 0 item)) (y (nth 1 item)) (color (nth 4 item)))
         (svg-rectangle svg x y 188 68 :rx 15 :fill "#20212b" :stroke "#343345" :stroke-width 1)
@@ -151,11 +264,12 @@
                   :font-size 12 :font-family "PingFang SC, sans-serif")
         (svg-text svg (nth 3 item) :x (+ x 18) :y (+ y 50) :fill color
                   :font-size 18 :font-family "PingFang SC, sans-serif")))
-    (svg-image svg :ascent 'center :width width :height (round (* width (/ 160.0 620))))))
+    (svg-image svg :ascent 'center :width width :height (round (* width (/ 235.0 620))))))
 
 (defun my/bear--draw-system (cols frame pixel-width pixel-height graphical)
   "在欢迎页底部显示系统状态。"
   (my/bear-refresh-system)
+  (my/bear-live-start)
   (if (and graphical (> pixel-width 430))
       (let* ((width (min 620 (- pixel-width 30) (floor (* pixel-height 0.95))))
              (columns (ceiling (/ (float width) (max 1 (frame-char-width frame))))))
@@ -164,9 +278,9 @@
         (insert-image (my/bear-system-svg width))
         (insert "\n"))
     (my/bear--center-line
-     (format "负载 %.2f   电量 %s   本机 IP %s"
-             (/ (float (car (load-average))) 100.0)
-             (my/bear-system-value 'battery) (my/bear-system-value 'ip))
+     (format "CPU %s  下行 %s  上行 %s  IP %s"
+             (my/bear-live-value 'cpu) (my/bear-live-value 'download)
+             (my/bear-live-value 'upload) (my/bear-system-value 'ip))
      cols 'shadow)))
 
 (defun my/bear-draw ()
@@ -188,7 +302,7 @@
                              (+ image-rows 5
                                 (ceiling (/ (* (min 205 (floor (* pixel-height 0.30))) (/ 240.0 360))
                                             (max 1 (frame-char-height frame))))
-                                (ceiling (/ (* (min 620 (- pixel-width 30) (floor (* pixel-height 0.95))) (/ 160.0 620))
+                                (ceiling (/ (* (min 620 (- pixel-width 30) (floor (* pixel-height 0.95))) (/ 235.0 620))
                                             (max 1 (frame-char-height frame)))))
                            13))
            (top (max 0 (/ (- rows content-rows) 2)))
@@ -200,8 +314,9 @@
         (if graphical
             (progn
               (insert (make-string (max 0 (/ (- cols image-cols) 2)) ?\s))
-              (insert-image (my/bear-svg (= (mod my/bear-frame-number 6) 5)
-                                         image-width image-height))
+              (setq-local my/bear-hero-marker (copy-marker (point))
+                          my/bear-hero-size (cons image-width image-height))
+              (insert-image (my/bear-hero-image image-width image-height))
               (insert "\n\n"))
           (my/bear--center-line (format-time-string "%H:%M") cols '(:height 1.5 :weight bold))
           (my/bear--center-line (my/bear-date-string) cols 'shadow)
@@ -285,9 +400,10 @@
 (defun my/bear-tick ()
   "小熊可见时更新时钟和动画，不可见时停止计时。"
   (if (get-buffer-window my/bear-buffer-name t)
-      (progn (cl-incf my/bear-frame-number) (my/bear-draw))
+      (progn (my/bear-live-start) (cl-incf my/bear-frame-number) (my/bear-draw))
     (when (timerp my/bear-timer) (cancel-timer my/bear-timer))
-    (setq my/bear-timer nil)))
+    (setq my/bear-timer nil)
+    (my/bear-live-stop)))
 
 (defun my/bear-update-visibility (&optional _frame)
   "只在欢迎页可见时运行刷新计时器。"
@@ -295,7 +411,8 @@
       (unless (timerp my/bear-timer)
         (setq my/bear-timer (run-with-timer 2 2 #'my/bear-tick)))
     (when (timerp my/bear-timer) (cancel-timer my/bear-timer))
-    (setq my/bear-timer nil)))
+    (setq my/bear-timer nil)
+    (my/bear-live-stop)))
 
 (defun my/bear-window-size-changed (&optional _frame)
   "窗口尺寸变化时重新居中。"

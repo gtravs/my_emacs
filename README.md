@@ -27,17 +27,15 @@ source-file ~/.emacs.d/extras/tmux-emacs.conf
 
 执行 `tmux source-file ~/.tmux.conf`，然后重新加载 Emacs 的 `lisp/core/init-editing.el`。这些专用按键序列针对 Ghostty 配置；其他终端需要自行配置等价序列。macOS 中文输入法可能先拦截 `Option-Shift-E`，这不由 Emacs 控制。
 
-## 内嵌浏览器和文件搜索
+## 内嵌浏览器、Markdown 和搜索
 
-GUI macOS 可选安装 Appine（需要 Xcode Command Line Tools 和支持动态模块的 Emacs）：
+图形版 macOS 使用 EGFX 内嵌浏览器；`C-c b e` 打开浏览器，`C-c b s` 搜索，`C-c b w` 打开网址，`C-c b o` 打开本地文件；`C-c b m` 查看系统监控。终端内嵌搜索使用 EWW。EGFX 的访问历史默认关闭。各包通过 `use-package` 从配置的软件源安装；浏览器与监控需要 EGFX 原生模块，可运行 `M-x egfx-install-native` 分别安装 `egfx` 和 `egfx-browser`。若官方预编译文件校验失败，请不要跳过校验，可参照上游文档从源码编译。 本机针对 egfx-browser 0.7.3 的网页焦点与窗口切换修复保存在 `scripts/egfx-browser-focus.patch`；该补丁需要对匹配版本的源码应用并重新编译，更新插件后应先核对兼容性。
 
-```sh
-bash ~/.emacs.d/scripts/setup-appine.sh
-```
+Markdown 使用 ETAF：打开本地 Markdown 文件会自动开启右侧实时预览；`C-c m p` 手动切换预览，`C-c m r` 在当前窗口阅读。编辑与预览同时打开时，`C-q` 会收起二者并保留源缓冲区；`C-S-q` / `C-c q` 关闭缓冲区并保留未保存内容确认。Mermaid 和公式的原生模块可按 ETAF 官方指南安装。
 
-安装脚本固定 Appine 源码版本，在本机编译原生模块，并应用当前配置的兼容修复。已有 `site-lisp/appine` 时脚本不会覆盖，请先自行备份或移走旧目录。GUI 中 `C-c b s` 搜索选区或输入的关键词，默认使用 DuckDuckGo；`C-c b w` 打开网址，`C-c b o` 选择本地 PDF 或其他文件。普通关闭最后一个 Appine 分屏会停止浏览器播放；临时切换缓冲区会保留浏览器。终端内嵌搜索回退 EWW，不支持依赖 JavaScript 的网页。
+`C-c s f` 搜索文件名与 `.md` 等后缀，`C-u C-c s f` 可选择搜索目录；macOS 的搜索范围受 Spotlight 索引影响。`C-c s p` 使用 ripgrep 搜索项目内容。`C-c SPC` 打开统一启动器，也可用中文搜索“快捷键手册”。
 
-`C-c s f` 实时搜索文件名：macOS 默认搜索 Spotlight 已索引的范围，`C-u C-c s f` 可选择目录；未索引的位置可能不出现。其他系统回退到 `find`。`C-c s p` 仍搜索项目内容。`C-x 2` / `C-x 3` 会分屏并显示空白缓冲区；用 `C-x b` 可以选择已有缓冲区。
+`C-c h h` 打开中文快捷键手册，`C-c h s` 搜索手册，`C-c h a` 查询当前快捷键，`C-c h c` 搜索 Emacs 命令。`C-x 2` / `C-x 3` 分屏并优先显示最近的其他缓冲区。
 
 ## 目录结构
 

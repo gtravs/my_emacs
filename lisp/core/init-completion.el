@@ -87,11 +87,15 @@
     (let ((consult-async-split-style 'none)
           (consult-async-min-input 2))
       (if spotlight
-          ;; 使用引用表达式保留包含空格的目录作为单个参数。
-          (let ((consult-locate-args
-                 (list "/usr/bin/mdfind" "-onlyin"
-                       (list 'quote directory) "-name")))
-            (consult-locate))
+          ;; 和统一启动器使用同一个文件名搜索后端，保留真实后缀匹配。
+          (progn
+            (unless (fboundp 'my/launcher-build-file-search)
+              (require 'init-launcher))
+            (when-let* ((file (consult--find "搜索文件名或后缀："
+                                             (lambda (input)
+                                               (my/launcher-build-file-search directory input))
+                                             nil)))
+              (find-file file)))
         ;; 非 macOS 或远程目录使用 find；包含隐藏文件和被忽略的文件。
         (let ((consult-find-args "find . -type f"))
           (consult-find directory))))))

@@ -6,7 +6,6 @@
 ;;   C-c b b  打开 URL
 ;;   C-c b g  Google 搜索
 ;;   C-c b u  打开光标处的 URL
-;;   C-c b p  打开光标处 URL（at-point 版本）
 
 ;;; Code:
 
@@ -31,12 +30,6 @@
   (browse-url (concat "https://www.google.com/search?q="
                       (url-hexify-string search-term))))
 
-;;;###autoload
-(defun my/browse-url-current-url ()
-  "用 Google Chrome 打开当前光标处的 URL。"
-  (interactive)
-  (browse-url-at-point))
-
 (use-package browse-url
   :ensure nil
   :config
@@ -44,10 +37,12 @@
 
 (global-set-key (kbd "C-c b b") #'browse-url)
 (global-set-key (kbd "C-c b g") #'my/browse-url-google-search)
-(global-set-key (kbd "C-c b u") #'my/browse-url-current-url)
-(global-set-key (kbd "C-c b p") #'browse-url-at-point)
+(global-set-key (kbd "C-c b u") #'browse-url-at-point)
+;; 移除功能重复的旧绑定，并保留用户可能自行配置的其他命令。
+(when (eq (lookup-key global-map (kbd "C-c b p")) #'browse-url-at-point)
+  (global-unset-key (kbd "C-c b p")))
 
-;; 内嵌搜索：GUI 使用 Appine；终端使用内置 EWW。
+;; 内嵌搜索：GUI 使用 EGFX；终端使用内置 EWW。
 (require 'url-util)
 (require 'subr-x)
 
@@ -60,16 +55,9 @@
   (setq my/embedded-search-url "https://duckduckgo.com/?q=%s"))
 
 (defun my/embedded-browser-open (url)
-  "在旁边的窗口打开 URL；图形 macOS 使用 Appine，终端使用 EWW。"
-  (if (and (display-graphic-p) (eq system-type 'darwin)
-           (fboundp 'module-load))
-      (let ((directory (expand-file-name "site-lisp/appine" my/emacs-dir)))
-        (unless (file-exists-p (expand-file-name "appine.el" directory))
-          (user-error "Appine 尚未安装：%s" directory))
-        (add-to-list 'load-path directory)
-        (require 'appine)
-        (setq appine-window-size 0.5)
-        (appine-open-url url))
+  "在旁边的窗口打开 URL；图形界面使用 EGFX，终端使用 EWW。"
+  (if (and (display-graphic-p) (eq system-type 'darwin) (fboundp 'module-load))
+      (progn (require 'egfx-browser) (egfx-browser-open url t))
     (require 'eww)
     (let* ((existing (get-buffer-window "*eww*" (selected-frame)))
            (window (or existing
@@ -96,58 +84,63 @@
   (interactive (list (read-string "内嵌打开网址: " (thing-at-point 'url t))))
   (my/embedded-browser-open url))
 
-(defun my/appine-open-local-file (file)
-  "用 Appine 打开本地 FILE。"
-  (interactive (list (read-file-name "Appine 打开文件: " nil nil t)))
-  (unless (and (display-graphic-p) (eq system-type 'darwin) (fboundp 'module-load))
-    (user-error "Appine 需要 macOS 图形版 Emacs"))
-  (let ((directory (expand-file-name "site-lisp/appine" my/emacs-dir)))
-    (unless (file-exists-p (expand-file-name "appine.el" directory))
-      (user-error "Appine 尚未安装：%s" directory))
-    (add-to-list 'load-path directory)
-    (require 'appine)
-    (setq appine-window-size 0.5)
-    (appine-open-file file)))
+(defun my/embedded-open-local-file (file)
+  "在另一窗口用 EGFX 打开本地 FILE；终端使用 EWW。"
+  (interactive (list (read-file-name "内嵌打开文件: " nil nil t)))
+  (if (and (display-graphic-p) (eq system-type 'darwin) (fboundp 'module-load))
+      (progn (require 'egfx-browser) (egfx-browser-open-file file t))
+    (require 'eww)
+    (let ((window (or (get-buffer-window "*eww*" (selected-frame))
+                      (condition-case nil
+                          (split-window (selected-window) nil 'right)
+                        (error nil)))))
+      (unless (window-live-p window) (user-error "窗口太窄，无法在旁边打开 EWW"))
+      (select-window window)
+      (eww-open-file file))))
 
-;; 更新旧快捷键时只移除本命令的旧绑定。
-(when (eq (lookup-key global-map (kbd "C-c a f")) #'my/appine-open-local-file)
-  (global-unset-key (kbd "C-c a f")))
-(global-set-key (kbd "C-c b o") #'my/appine-open-local-file)
-
+(global-set-key (kbd "C-c b o") #'my/embedded-open-local-file)
 (global-set-key (kbd "C-c b s") #'my/embedded-search)
 (global-set-key (kbd "C-c b w") #'my/embedded-open-url)
 
-;; Appine 的原生网页独立于 Emacs 缓冲区，关闭时需要显式清理。
-(defun my/appine-stop-on-buffer-kill ()
-  "关闭 Appine 缓冲区时清理原生网页和媒体播放。"
-  (when (and (featurep 'appine-module) (fboundp 'appine-native-close))
-    (when (fboundp 'appine--set-active) (appine--set-active nil))
-    (appine-native-close)))
+;; 浏览器内沿用当前配置的缓冲区循环，而非覆盖为浏览器标签循环。
+;; 地址栏不保存访问历史，也不自动恢复上次浏览会话。
+(setq egfx-browser-auto-save-session nil
+      egfx-browser-restore-session-on-startup nil
+      egfx-browser-memory-auto-index nil)
+(defun my/egfx-skip-history (&rest _args)
+  "不记录 EGFX 的地址栏访问历史。"
+  nil)
+(with-eval-after-load 'egfx-browser-store
+  (unless (advice-member-p #'my/egfx-skip-history 'egfx-browser--store-record-visit)
+    (advice-add 'egfx-browser--store-record-visit :override #'my/egfx-skip-history)))
 
-(defun my/appine-register-cleanup (buffer)
-  "给 Appine 的 BUFFER 添加关闭清理，返回 BUFFER。"
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (add-hook 'kill-buffer-hook #'my/appine-stop-on-buffer-kill nil t)))
-  buffer)
+;; 旧的网页快照不再作为地址栏建议，输入历史也不再累积。
+(defun my/egfx-no-memory-suggestions (_query candidates _table)
+  "只返回 CANDIDATES，不在地址栏显示网页记忆。"
+  candidates)
+(defun my/egfx-no-url-input-history (original &rest args)
+  "调用 ORIGINAL 时不保留地址栏输入。"
+  (let ((history-add-new-input nil)) (apply original args)))
+(with-eval-after-load 'egfx-browser-omnibar
+  (setq egfx-browser--url-history nil)
+  (unless (advice-member-p #'my/egfx-no-memory-suggestions 'egfx-browser--omnibar-with-memory)
+    (advice-add 'egfx-browser--omnibar-with-memory :override #'my/egfx-no-memory-suggestions))
+  (unless (advice-member-p #'my/egfx-no-url-input-history 'egfx-browser--omnibar-read)
+    (advice-add 'egfx-browser--omnibar-read :around #'my/egfx-no-url-input-history)))
 
-(defun my/appine-cleanup-deleted-window (original &optional window)
-  "删除最后一个 Appine WINDOW 时关闭它的缓冲区。"
-  (let* ((window (or window (selected-window)))
-         (buffer (and (window-live-p window) (window-buffer window)))
-         (appine-buffer (and (boundp 'appine--buffer-name)
-                             (get-buffer appine--buffer-name)))
-         (result (funcall original window)))
-    (when (and (eq buffer appine-buffer) (buffer-live-p buffer)
-               (not (get-buffer-window-list buffer nil t)))
-      (kill-buffer buffer))
-    result))
+(with-eval-after-load 'egfx-browser
+  (define-key egfx-browser-mode-map (kbd "C-<tab>") #'my/cycle-buffer-next)
+  (define-key egfx-browser-mode-map (kbd "C-S-<tab>") #'my/cycle-buffer-previous))
 
-(with-eval-after-load 'appine
-  (advice-add 'appine--buffer :filter-return #'my/appine-register-cleanup)
-  (advice-add 'delete-window :around #'my/appine-cleanup-deleted-window)
-  (when-let* ((buffer (get-buffer appine--buffer-name)))
-    (my/appine-register-cleanup buffer)))
+;; EGFX 入口按需加载。
+(use-package egfx-browser
+  :ensure t
+  :commands (egfx-browser-open egfx-browser-open-file))
+(use-package egaf-monitor
+  :ensure t
+  :commands (egaf-monitor))
+(global-set-key (kbd "C-c b e") #'egfx-browser-open)
+(global-set-key (kbd "C-c b m") #'egaf-monitor)
 
 (provide 'init-browse)
 ;;; init-browse.el ends here
