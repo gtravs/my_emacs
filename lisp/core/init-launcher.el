@@ -282,7 +282,7 @@
          (sources
           (list
            (list :name "帮助" :narrow ?h :category 'command
-                 :items (lambda () '("快捷键手册" "搜索快捷键" "所有快捷键" "搜索命令"))
+                 :items (lambda () '("快捷键手册" "搜索快捷键" "所有快捷键" "搜索命令" "远程文件 SSH" "远程终端 SSH"))
                  :kind 'help)
            (list :name "常用位置" :narrow ?d :category 'file
                  :items #'my/launcher-fast-paths :kind 'file)
@@ -317,7 +317,9 @@
                  ("快捷键手册" (my/key-guide-open))
                  ("搜索快捷键" (my/key-guide-search))
                  ("所有快捷键" (my/key-guide-all-bindings))
-                 ("搜索命令" (my/key-guide-all-commands))))
+                 ("搜索命令" (my/key-guide-all-commands))
+                 ("远程文件 SSH" (my/ssh-remote-files))
+                 ("远程终端 SSH" (my/ssh-remote-terminal))))
         ('app (my/launcher-app-action value))
         ('buffer (my/launcher-open-location value 'buffer))
         ((or 'file 'project) (my/launcher-open-location value 'file))

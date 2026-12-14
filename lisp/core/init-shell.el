@@ -77,6 +77,189 @@
   (let ((buffer (ghostel-shell-command command)))
     (pop-to-buffer buffer)))
 
+(defvar my/ssh-host-history nil "本次 Emacs 会话输入过的 SSH 主机。")
+(defvar my/ssh-saved-hosts nil "本机保存的 SSH 主机别名，不包含认证信息。")
+(defvar my/ssh-saved-hosts-loaded nil)
+(defvar my/ssh-saved-hosts-file (locate-user-emacs-file "var/ssh-hosts.el"))
+
+(defun my/ssh-valid-host-p (host)
+  "判断 HOST 是否为可用的 SSH 别名或用户名及主机。"
+  (and (stringp host) (string-match-p "\\`[[:alnum:]_.@-]+\\'" host)))
+
+(defun my/ssh-load-saved-hosts ()
+  "从本地数据文件读取常用主机，不执行文件内容。"
+  (unless my/ssh-saved-hosts-loaded
+    (setq my/ssh-saved-hosts-loaded t)
+    (when (file-readable-p my/ssh-saved-hosts-file)
+      (condition-case err
+          (with-temp-buffer
+            (insert-file-contents my/ssh-saved-hosts-file)
+            (let ((data (read (current-buffer))))
+              (when (listp data)
+                (setq my/ssh-saved-hosts (seq-filter #'my/ssh-valid-host-p data)))))
+        (error (message "读取 SSH 主机列表失败：%s" (error-message-string err))))))
+  my/ssh-saved-hosts)
+
+(defun my/ssh-save-hosts ()
+  "安全写入本地 SSH 主机列表。"
+  (let ((dir (file-name-directory my/ssh-saved-hosts-file)) temp)
+    (make-directory dir t)
+    (unwind-protect
+        (progn
+          (setq temp (make-temp-file (expand-file-name ".ssh-hosts-" dir)))
+          (set-file-modes temp #o600)
+          (with-temp-file temp (prin1 my/ssh-saved-hosts (current-buffer)) (insert "\n"))
+          (rename-file temp my/ssh-saved-hosts-file t)
+          (setq temp nil))
+      (when (and temp (file-exists-p temp)) (delete-file temp)))))
+
+(defun my/ssh-remember-host (host)
+  "保存 HOST 供下次启动 Emacs 后选择。"
+  (my/ssh-load-saved-hosts)
+  (setq my/ssh-saved-hosts (cons host (delete host my/ssh-saved-hosts)))
+  (condition-case err (my/ssh-save-hosts)
+    (error (message "SSH 主机未能保存：%s" (error-message-string err)))))
+
+(defun my/ssh-config-hosts ()
+  "读取 SSH 配置中的 Host 别名及本机保存的主机。"
+  (let ((file (expand-file-name "~/.ssh/config")) hosts)
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (let ((case-fold-search t))
+          (while (re-search-forward "^[ \t]*Host[ \t]+\\([^#\n]+\\)" nil t)
+            (dolist (host (split-string (match-string-no-properties 1) "[ \t]+" t))
+              (when (my/ssh-valid-host-p host) (push host hosts)))))))
+    (delete-dups (append (my/ssh-load-saved-hosts) (nreverse hosts)
+                         (copy-sequence my/ssh-host-history)))))
+
+(defun my/ssh-read-directory (&optional choose-host)
+  "选择 SSH 主机；当前是远程目录时直接使用，除非 CHOOSE-HOST。"
+  (if (and (not choose-host) (file-remote-p default-directory))
+      default-directory
+    (let* ((default-directory (expand-file-name "~/"))
+           (host (string-trim (completing-read
+                               "SSH 主机或 用户名@地址：" (my/ssh-config-hosts)
+                               nil nil nil 'my/ssh-host-history))))
+      (when (string-empty-p host) (user-error "未输入 SSH 主机"))
+      (unless (my/ssh-valid-host-p host)
+        (user-error "请输入 SSH 别名或 用户名@主机；端口请在 ~/.ssh/config 中配置"))
+      (my/ssh-remember-host host)
+      (format "/ssh:%s:~/" host))))
+
+(defun my/ssh-remote-files (&optional choose-host)
+  "选择 SSH 主机，用 Dired 打开远程目录；前缀参数选择其他主机。"
+  (interactive "P")
+  (dired (my/ssh-read-directory choose-host)))
+
+(defun my/ssh-remote-terminal (&optional choose-host)
+  "在远程目录启动 Ghostel；前缀参数选择其他主机。"
+  (interactive "P")
+  (let* ((default-directory (my/ssh-read-directory choose-host))
+         (buffer (my/ghostel--create "*SSH 终端*")))
+    (pop-to-buffer buffer)))
+
+(defun my/ssh-forget-host ()
+  "从本地列表移除一个主机，不修改 SSH 配置。"
+  (interactive)
+  (my/ssh-load-saved-hosts)
+  (unless my/ssh-saved-hosts (user-error "没有本地保存的主机"))
+  (let ((host (completing-read "移除已保存的主机：" my/ssh-saved-hosts nil t)))
+    (setq my/ssh-saved-hosts (delete host my/ssh-saved-hosts)
+          my/ssh-host-history (delete host my/ssh-host-history))
+    (my/ssh-save-hosts)
+    (message "已移除 %s；SSH 配置中的别名仍可使用" host)))
+
+(defun my/ssh-close-terminal ()
+  "关闭当前远程 Ghostel 及其 SSH 会话，保留其他窗口。"
+  (interactive)
+  (unless (and (derived-mode-p 'ghostel-mode) (file-remote-p default-directory))
+    (user-error "请在通过 TRAMP 打开的远程 Ghostel 中使用；普通 ssh 请输入 exit"))
+  (when (kill-buffer (current-buffer)) (message "当前远程终端已关闭")))
+
+(defun my/ssh-cleanup-connection ()
+  "选择并清理 TRAMP 连接；远程进程可能被终止。"
+  (interactive)
+  (require 'tramp)
+  (when (yes-or-no-p "清理 TRAMP 连接可能结束关联进程，继续？ ")
+    (call-interactively #'tramp-cleanup-connection)))
+
+(defun my/ssh-password-cache-settings ()
+  "设置本次 Emacs 会话的密码缓存有效期。"
+  (interactive)
+  (require 'password-cache)
+  (pcase (completing-read "密码缓存（本次 Emacs 会话）："
+                          '("使用默认短暂缓存" "记住到退出 Emacs" "禁用密码缓存") nil t)
+    ("使用默认短暂缓存" (setq password-cache t password-cache-expiry 16))
+    ("记住到退出 Emacs" (setq password-cache t password-cache-expiry nil))
+    ("禁用密码缓存" (setq password-cache nil) (password-reset)))
+  (message "密码缓存设置已更新，仅对 Emacs 使用的密码缓存生效"))
+
+(defun my/ssh-active-terminals ()
+  "列出运行中的 TRAMP Ghostel 远程终端及其缓冲区。"
+  (let (sessions)
+    (dolist (buffer (buffer-list))
+      (when (my/ghostel--live-p buffer)
+        (with-current-buffer buffer
+          (let* ((method (file-remote-p default-directory 'method))
+                 (user (file-remote-p default-directory 'user))
+                 (host (file-remote-p default-directory 'host)))
+            (when (and method host)
+              (push (cons (format "%s：%s%s  ·  %s" (upcase method)
+                                  (if user (concat user "@") "") host
+                                  (buffer-name buffer))
+                          buffer)
+                    sessions))))))
+    (nreverse sessions)))
+
+(defun my/ssh-switch-active-terminal ()
+  "选择并切回运行中的远程 Ghostel 终端。"
+  (interactive)
+  (let* ((sessions (my/ssh-active-terminals)))
+    (unless sessions (user-error "没有运行中的远程 Ghostel 终端"))
+    (let* ((name (completing-read "远程终端：" sessions nil t))
+           (buffer (cdr (assoc name sessions))))
+      (unless (my/ghostel--live-p buffer) (user-error "该远程终端已经关闭"))
+      (pop-to-buffer buffer))))
+
+(defun my/ssh-manage ()
+  "管理 SSH 主机和连接。"
+  (interactive)
+  (pcase (completing-read "SSH 管理："
+                          '("移除已保存的服务器" "密码缓存设置"
+                            "关闭当前远程终端" "清理 TRAMP 连接") nil t)
+    ("移除已保存的服务器" (my/ssh-forget-host))
+    ("密码缓存设置" (my/ssh-password-cache-settings))
+    ("关闭当前远程终端" (my/ssh-close-terminal))
+    ("清理 TRAMP 连接" (my/ssh-cleanup-connection))))
+
+(defun my/ssh-hub ()
+  "选择已保存的服务器直接连接，或者选择其他 SSH 操作。"
+  (interactive)
+  (let* ((hosts (my/ssh-config-hosts))
+         (entries (mapcar (lambda (host) (cons (concat "SSH：" host) host)) hosts))
+         (candidates (append (mapcar #'car entries)
+                             '("已连接的终端" "连接新服务器" "浏览远程文件" "管理连接")))
+         (collection (lambda (input predicate action)
+                       (if (eq action 'metadata)
+                           '(metadata (display-sort-function . identity)
+                                      (cycle-sort-function . identity))
+                         (complete-with-action action candidates input predicate))))
+         (choice (completing-read "SSH：" collection nil t))
+         (host (cdr (assoc choice entries))))
+    (if host
+        (let ((default-directory (format "/ssh:%s:~/" host)))
+          (my/ssh-remember-host host)
+          (my/ssh-remote-terminal))
+      (pcase choice
+        ("已连接的终端" (my/ssh-switch-active-terminal))
+        ("连接新服务器" (my/ssh-remote-terminal t))
+        ("浏览远程文件" (my/ssh-remote-files))
+        ("管理连接" (my/ssh-manage))))))
+
+(global-set-key (kbd "C-c s s") #'my/ssh-hub)
+
 (global-set-key (kbd "C-`") #'my-eshell-toggle)
 (global-set-key (kbd "C-c e") #'my/eshell-always-right)
 (global-set-key (kbd "M-!") #'my/shell-command-async-output)
