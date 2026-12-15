@@ -223,6 +223,57 @@
       (unless (my/ghostel--live-p buffer) (user-error "该远程终端已经关闭"))
       (pop-to-buffer buffer))))
 
+(defun my/ssh-transfer-directory ()
+  "选择当前远程目录、活动远程终端或已保存的 SSH 主机。"
+  (let* ((current (and (file-remote-p default-directory) default-directory))
+         (sessions (my/ssh-active-terminals))
+         (choices
+          (append
+           (when current (list (cons (concat "当前目录：" current) current)))
+           (mapcar (lambda (entry)
+                     (cons (concat "已连接 · " (car entry))
+                           (buffer-local-value 'default-directory (cdr entry))))
+                   sessions)
+           (mapcar (lambda (host)
+                     (cons (concat "SSH：" host) (format "/ssh:%s:~/" host)))
+                   (my/ssh-config-hosts))))
+         (name (completing-read "选择远程主机："
+                                (append (mapcar #'car choices) '("输入新服务器")) nil t)))
+    (if (equal name "输入新服务器")
+        (my/ssh-read-directory t)
+      (or (cdr (assoc name choices)) (user-error "请选择远程主机")))))
+
+(defun my/ssh-copy-file (source target)
+  "将 SOURCE 复制到 TARGET；覆盖已有文件前询问。"
+  (when (file-directory-p source) (user-error "请选择文件，暂不支持传输目录"))
+  (let ((overwrite (file-exists-p target)))
+    (when (and overwrite (not (yes-or-no-p (format "文件 %s 已存在，覆盖？ " target))))
+      (user-error "已取消传输"))
+    (copy-file source target (and overwrite t))
+    (message "传输完成：%s" target)))
+
+(defun my/ssh-upload-file ()
+  "选择本地文件并上传到指定 SSH 主机目录。"
+  (interactive)
+  (let* ((remote (my/ssh-transfer-directory))
+         (default-directory (expand-file-name "~/"))
+         (source (read-file-name "上传本地文件：" default-directory nil t))
+         (remote-dir (read-directory-name "上传到远程目录：" remote nil t)))
+    (when (file-remote-p source) (user-error "请选择本地文件"))
+    (unless (file-remote-p remote-dir) (user-error "请选择远程目录"))
+    (my/ssh-copy-file source (expand-file-name (file-name-nondirectory source) remote-dir))))
+
+(defun my/ssh-download-file ()
+  "选择 SSH 主机上的文件并下载到本地目录。"
+  (interactive)
+  (let* ((remote (my/ssh-transfer-directory))
+         (source (read-file-name "下载远程文件：" remote nil t))
+         (default-directory (expand-file-name "~/"))
+         (local-dir (read-directory-name "保存到本地目录：" default-directory nil t)))
+    (unless (file-remote-p source) (user-error "请选择远程文件"))
+    (when (file-remote-p local-dir) (user-error "请选择本地目录"))
+    (my/ssh-copy-file source (expand-file-name (file-name-nondirectory source) local-dir))))
+
 (defun my/ssh-manage ()
   "管理 SSH 主机和连接。"
   (interactive)
@@ -240,7 +291,7 @@
   (let* ((hosts (my/ssh-config-hosts))
          (entries (mapcar (lambda (host) (cons (concat "SSH：" host) host)) hosts))
          (candidates (append (mapcar #'car entries)
-                             '("已连接的终端" "连接新服务器" "浏览远程文件" "管理连接")))
+                             '("已连接的终端" "连接新服务器" "浏览远程文件" "上传文件" "下载文件" "管理连接")))
          (collection (lambda (input predicate action)
                        (if (eq action 'metadata)
                            '(metadata (display-sort-function . identity)
@@ -256,6 +307,8 @@
         ("已连接的终端" (my/ssh-switch-active-terminal))
         ("连接新服务器" (my/ssh-remote-terminal t))
         ("浏览远程文件" (my/ssh-remote-files))
+        ("上传文件" (my/ssh-upload-file))
+        ("下载文件" (my/ssh-download-file))
         ("管理连接" (my/ssh-manage))))))
 
 (global-set-key (kbd "C-c s s") #'my/ssh-hub)
