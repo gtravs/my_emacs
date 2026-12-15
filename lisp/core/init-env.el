@@ -124,6 +124,19 @@
         auto-save-default               t
         create-lockfiles                t))
 
+;; 空闲时保存到原文件；保留 Emacs 单独的崩溃恢复文件和版本备份。
+(defun my/auto-save-visited-safe-p ()
+  "文件未被外部修改时才允许自动保存，避免覆盖外部变更。"
+  (and buffer-file-name
+       (not buffer-read-only)
+       (condition-case nil
+           (verify-visited-file-modtime (current-buffer))
+         (file-error nil))))
+
+(setq auto-save-visited-interval 5
+      auto-save-visited-predicate #'my/auto-save-visited-safe-p)
+(auto-save-visited-mode 1)
+
 ;; ===========================================================================
 ;; 性能：GC 与进程读取
 ;; ===========================================================================

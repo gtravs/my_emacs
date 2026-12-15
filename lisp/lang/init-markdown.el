@@ -8,6 +8,8 @@
 
 ;;; Code:
 
+(require 'subr-x)
+
 (when (and (>= emacs-major-version 31)
            (fboundp 'treesit-language-available-p)
            (treesit-language-available-p 'markdown)
@@ -20,6 +22,64 @@
               (when (bound-and-true-p tree-sitter-mode) (tree-sitter-mode -1))
               (when (require 'markdown-ts-appear nil t)
                 (markdown-ts-appear-mode 1)))))
+
+(defun my/markdown-image-clipboard-p ()
+  "当 macOS 剪贴板包含 PNG 或 TIFF 数据时返回非空。"
+  (when (and (eq system-type 'darwin) (file-executable-p "/usr/bin/osascript"))
+    (let ((default-directory temporary-file-directory))
+      (with-temp-buffer
+        (and (eq 0 (process-file "/usr/bin/osascript" nil t nil "-e" "clipboard info"))
+             (progn (goto-char (point-min))
+                    (re-search-forward "«class \\(?:PNGf\\|TIFF\\)»" nil t)))))))
+
+(defun my/markdown-paste-image ()
+  "将 macOS 剪贴板图片保存到文档同名 .assets 目录并插入链接。"
+  (interactive)
+  (unless (and buffer-file-name
+               (string-match-p "\\.\\(?:md\\|markdown\\)\\'" (downcase buffer-file-name)))
+    (user-error "请先将 Markdown 文档保存为文件"))
+  (unless (eq system-type 'darwin) (user-error "剪贴板图片粘贴目前仅支持 macOS"))
+  (unless (my/markdown-image-clipboard-p) (user-error "剪贴板中没有图片"))
+  (let* ((script (expand-file-name "scripts/clipboard-image.swift" user-emacs-directory))
+         (document-dir (file-name-directory buffer-file-name))
+         (asset-name (concat (file-name-base buffer-file-name) ".assets"))
+         (asset-dir (expand-file-name asset-name document-dir))
+         (filename (format "image-%s-%06x.png" (format-time-string "%Y%m%d-%H%M%S") (random #x1000000)))
+         (destination (expand-file-name filename asset-dir))
+         (temporary (make-temp-file "emacs-markdown-image-" nil ".png"))
+         (default-directory temporary-file-directory)
+         (output (generate-new-buffer " *markdown-image-extract*")))
+    (unwind-protect
+        (progn
+          (unless (and (file-readable-p script) (file-executable-p "/usr/bin/swift"))
+            (user-error "缺少图片提取脚本或 macOS Swift 命令"))
+          (let ((status (process-file "/usr/bin/swift" nil output nil script temporary)))
+            (unless (and (eq status 0) (> (file-attribute-size (file-attributes temporary)) 0))
+              (user-error "无法读取剪贴板图片：%s"
+                          (with-current-buffer output (string-trim (buffer-string))))))
+          (make-directory asset-dir t)
+          ;; 不覆盖已有文件；远程 Markdown 也通过文件处理器写入。
+          (copy-file temporary destination nil)
+          (when (use-region-p) (delete-region (region-beginning) (region-end)))
+          (insert (format "![图片](<%s/%s>)" asset-name filename))
+          (message "图片已保存：%s" destination))
+      (when (file-exists-p temporary) (delete-file temporary))
+      (kill-buffer output))))
+
+(defun my/markdown-paste-image-or-text (original &rest args)
+  "Markdown 中粘贴图片；其他情况交给 ORIGINAL。"
+  (if (and (or (derived-mode-p 'markdown-mode 'markdown-ts-mode 'gfm-mode)
+               (and buffer-file-name
+                    (string-match-p "\\.\\(?:md\\|markdown\\)\\'" (downcase buffer-file-name))))
+           (not buffer-read-only)
+           (my/markdown-image-clipboard-p))
+      (my/markdown-paste-image)
+    (apply original args)))
+
+(with-eval-after-load 'cua-base
+  (unless (advice-member-p #'my/markdown-paste-image-or-text 'cua-paste)
+    (advice-add 'cua-paste :around #'my/markdown-paste-image-or-text)))
+(global-set-key (kbd "C-c m i") #'my/markdown-paste-image)
 
 ;; Markdown 文件继续由编辑模式处理；首次显示时自动开启实时预览。
 (use-package etaf-md

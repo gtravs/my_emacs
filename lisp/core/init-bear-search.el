@@ -258,9 +258,62 @@
   "仅在小熊搜索框将上下键用于结果选择，其余交给 ORIGINAL。"
   (if (and (eq app my/bear-egaf-app)
            (eq (egaf-app-focused-id app) 'bear-search-input)
+           (not arg)
            (memq action '(up down)))
       (my/bear-search-move (if (eq action 'up) -1 1))
     (funcall original app action arg)))
+
+(defun my/bear-search-selection-action (action &optional extend)
+  "在聚焦的 Bear 搜索框执行 EGAF 选区 ACTION。"
+  (unless (and (my/bear-egaf-live-p)
+               (eq (egaf-app-focused-id my/bear-egaf-app) 'bear-search-input))
+    (user-error "请先聚焦 Bear 搜索框"))
+  (egaf--editable-handle-action my/bear-egaf-app action extend))
+
+(defun my/bear-search-select-all ()
+  "选中 Bear 搜索框的全部输入。"
+  (interactive)
+  (my/bear-search-selection-action 'select-all))
+
+(defun my/bear-search-select-word ()
+  "从光标向前选中搜索框中的一个词。"
+  (interactive)
+  (my/bear-search-selection-action 'word-right t))
+
+(defun my/bear-search-select-to-start ()
+  "从光标扩展选区到搜索框开头。"
+  (interactive)
+  (my/bear-search-selection-action 'home t))
+
+(defun my/bear-search-select-to-end ()
+  "从光标扩展选区到搜索框末尾。"
+  (interactive)
+  (my/bear-search-selection-action 'end t))
+
+(defun my/bear-search-select-word-backward ()
+  "从光标向后扩展选区一个词。"
+  (interactive)
+  (my/bear-search-selection-action 'word-left t))
+
+(defun my/bear-search-select-word-forward ()
+  "从光标向前扩展选区一个词。"
+  (interactive)
+  (my/bear-search-selection-action 'word-right t))
+
+(defun my/bear-search-install-selection-keys ()
+  "为 Bear 主页安装搜索框选区快捷键。"
+  (when (boundp 'my/bear-mode-map)
+    (dolist (binding '(("M-S-a" . my/bear-search-select-all)
+                       ("M-A" . my/bear-search-select-all)
+                       ("C-;" . my/bear-search-select-word)
+                       ("M-S-p" . my/bear-search-select-to-start)
+                       ("M-S-n" . my/bear-search-select-to-end)
+                       ("M-S-b" . my/bear-search-select-word-backward)
+                       ("M-S-f" . my/bear-search-select-word-forward)))
+      (define-key my/bear-mode-map (kbd (car binding)) (cdr binding)))))
+
+(my/bear-search-install-selection-keys)
+(with-eval-after-load 'init-bear (my/bear-search-install-selection-keys))
 
 (defun my/bear-search-row (item index)
   "将 ITEM 渲染为第 INDEX 个可点击搜索结果。"
