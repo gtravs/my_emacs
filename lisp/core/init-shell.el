@@ -47,12 +47,9 @@
                                                (window-height . 0.3)))))))
 
 (defun my/term-close ()
-  "关闭当前终端及其窗口，使用 Ghostel 的进程确认策略。"
+  "关闭当前终端缓冲区并保留窗口，使用 Ghostel 的进程确认策略。"
   (interactive)
-  (let ((buffer (current-buffer)) (window (selected-window)))
-    (when (kill-buffer buffer)
-      (when (and (window-live-p window) (not (one-window-p t)))
-        (delete-window window)))))
+  (kill-buffer (current-buffer)))
 
 (defun my/eshell-always-right ()
   "在右侧分屏打开新的 Ghostel 终端。"
@@ -360,6 +357,15 @@
       (narrow-to-region start end)
       (my/kill-whole-line-or-region arg))))
 
+(defun my/ghostel-interrupt-foreground ()
+  "Interrupt the foreground terminal program while preserving the session."
+  (interactive)
+  (unless (and (derived-mode-p 'ghostel-mode) (my/ghostel--live-p (current-buffer)))
+    (user-error "当前终端没有运行中的会话"))
+  (if (and (eq ghostel--input-mode 'line) (fboundp 'ghostel-line-mode-interrupt))
+      (ghostel-line-mode-interrupt)
+    (ghostel-send-C-c)))
+
 (with-eval-after-load 'ghostel
   ;; 行模式让输入成为可选中、可删除的 Emacs 文本。
   (setq ghostel-initial-input-mode 'line)
@@ -373,7 +379,8 @@
   (dolist (map (list ghostel-mode-map ghostel-semi-char-mode-map
                      ghostel-char-mode-map ghostel-readonly-mode-map
                      ghostel-line-mode-map))
-    (dolist (binding '(("C-q" . my/term-close)
+    (dolist (binding '(("s-." . my/ghostel-interrupt-foreground)
+                       ("C-q" . my/term-close)
                        ("C-S-q" . my/kill-buffer-hard)
                        ("C-`" . my-eshell-toggle)
                        ("C-<left>" . windmove-left)

@@ -172,3 +172,25 @@
 
 (provide 'init-browse)
 ;;; init-browse.el ends here
+
+;; 普通浏览与本机 Office 不因 Mesh 连接而自动切换到远程浏览器会话。
+(defun my/egfx-browser-keep-local-on-mesh ()
+  "Keep the ordinary browser session local when Mesh changes nodes."
+  (when (boundp 'egfx-mesh-remote-changed-hook)
+    (remove-hook 'egfx-mesh-remote-changed-hook #'egfx-browser--on-mesh-remote-changed))
+  (when (boundp 'egfx-mesh-node-changed-hook)
+    (remove-hook 'egfx-mesh-node-changed-hook #'egfx-browser--on-mesh-node-changed))
+  ;; Existing remote tabs remain alive.  Only newly opened tabs use local default.
+  (when (and (boundp 'egfx-browser--active-session-id)
+             (stringp egfx-browser--active-session-id)
+             (string-prefix-p "remote:" egfx-browser--active-session-id))
+    (setq egfx-browser--active-session-id "default"))
+  (when (and (boundp 'egfx-browser-active-profile)
+             (stringp egfx-browser-active-profile)
+             (string-prefix-p "remote-" egfx-browser-active-profile))
+    (setq egfx-browser-active-profile "default")))
+
+(with-eval-after-load 'egfx-browser
+  (run-at-time 0 nil #'my/egfx-browser-keep-local-on-mesh))
+(with-eval-after-load 'egfx-mesh
+  (run-at-time 0 nil #'my/egfx-browser-keep-local-on-mesh))

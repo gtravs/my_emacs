@@ -145,6 +145,67 @@
                  (or (eq current source) (eq current preview)))
         (cons source source-window)))))
 
+(defun my/markdown-workspace-cycle (original &rest args)
+  "缓冲区切换时保存和恢复 Markdown 编辑窗口及其预览。"
+  (let* ((pair (my/markdown-visible-pair))
+         (editor (if pair (cdr pair) (selected-window)))
+         (source (car-safe pair))
+         (preview (and source (buffer-file-name source)
+                       (etaf-md--find-preview-buffer
+                        (etaf-md--canonical-file (buffer-file-name source)))))
+         (view (and preview (get-buffer-window preview (window-frame editor)))))
+    (when (and pair (window-live-p view) (not (eq view editor)))
+      (let* ((edges (window-edges view))
+             (editor-edges (window-edges editor))
+             (side (cond ((>= (nth 0 edges) (nth 2 editor-edges)) 'right)
+                         ((>= (nth 1 edges) (nth 3 editor-edges)) 'below)
+                         (t nil)))
+             (size (if (eq side 'below) (window-total-height view)
+                     (window-total-width view))))
+        (when side
+          (set-window-parameter editor 'my-markdown-hidden-preview
+                                (list :source source :preview preview :side side :size size))
+          (when (eq (selected-window) view) (select-window editor))
+          (delete-window view))))
+    (unwind-protect
+        (apply original args)
+      (when (window-live-p editor)
+        (my/markdown-workspace-restore editor)))))
+
+(defun my/markdown-workspace-restore (editor)
+  "当 EDITOR 再次显示 Markdown 时恢复该工作区的预览。"
+  (let* ((state (window-parameter editor 'my-markdown-hidden-preview))
+         (source (and state (window-buffer editor)))
+         (file (and source (buffer-file-name source))))
+    (when (and state file (not (file-remote-p file))
+               (string-match-p "\\.\\(?:md\\|markdown\\)\\'" (downcase file)))
+      (condition-case err
+          (let ((old-preview (plist-get state :preview)))
+            (if (and (eq source (plist-get state :source))
+                     (buffer-live-p old-preview))
+                (let* ((side (plist-get state :side))
+                       (size (plist-get state :size))
+                       (window (condition-case nil
+                                   (split-window editor (- size) side)
+                                 (error (split-window editor nil side)))))
+                  (condition-case inner
+                      (progn (set-window-parameter window 'etaf-md-preview-split t)
+                             (set-window-buffer window old-preview))
+                    (error (when (window-live-p window) (delete-window window))
+                           (signal (car inner) (cdr inner)))))
+              ;; 另一个 Markdown 标签使用其自己的预览与源文件关联。
+              (with-selected-window editor
+                (etaf-md--open-preview-split source)))
+            (set-window-parameter editor 'my-markdown-hidden-preview nil))
+        (error (message "Markdown 预览暂无法恢复：%s" (error-message-string err)))))))
+
+(unless (advice-member-p #'my/markdown-workspace-cycle 'my/cycle-buffer)
+  (advice-add 'my/cycle-buffer :around #'my/markdown-workspace-cycle))
+(with-eval-after-load 'tab-line
+  (dolist (command '(tab-line-switch-to-prev-tab tab-line-switch-to-next-tab))
+    (unless (advice-member-p #'my/markdown-workspace-cycle command)
+      (advice-add command :around #'my/markdown-workspace-cycle))))
+
 (defun my/markdown-close-pair-soft (original &rest args)
   "温和关闭 Markdown 时同时关闭其预览；其他缓冲区调用 ORIGINAL。"
   (if-let* ((pair (my/markdown-visible-pair)))

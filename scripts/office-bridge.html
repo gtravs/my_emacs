@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>本地 Office</title><style>html,body{margin:0;height:100%;background:#151720;color:#eee;font:14px system-ui}header{height:42px;display:flex;align-items:center;gap:16px;padding:0 14px}button{background:#718196;color:white;border:0;border-radius:6px;padding:6px 15px;cursor:pointer}iframe{width:100%;height:calc(100% - 42px);border:0}#status{color:#ccd1db}</style><header><button id="save">保存原文件</button><span id="status">正在打开文档…</span></header><iframe id="editor" src="/editor?locale=zh-CN&embed=1" allow="clipboard-read; clipboard-write"></iframe><script>
+const token=location.pathname.split('/').pop(), filename=new URLSearchParams(location.search).get('name'), legacy=!/\.(docx|xlsx|pptx)$/i.test(filename), frame=document.getElementById('editor'), status=document.getElementById('status'), save=document.getElementById('save');
+let pending=null, dirty=false, lastChange=0, openSent=false, opened=false;
+save.disabled=true;
+const openTimeout=setTimeout(()=>{if(!opened){clearInterval(handshake);status.textContent="打开超时，请关闭此标签后重试，或通过 C-c x 的 Office 主页打开"}},60000);
+function openDocument(){if(openSent)return;openSent=true;clearInterval(handshake);send('document:open-url',{url:location.origin+'/_office-open/'+token+'/'+encodeURIComponent(filename),fileName:filename})}
+const handshake=setInterval(()=>{if(!openSent)send('document:get-state')},500);
+function send(type,payload={}){const id=String(Date.now())+Math.random();frame.contentWindow.postMessage({id,type,payload},location.origin);return id}
+function saveOriginal(){if(legacy||pending||!opened)return;pending=send('document:save');save.disabled=true;status.textContent='正在保存到原文件…'}
+save.onclick=saveOriginal;
+if(legacy){save.disabled=true;status.textContent='旧版格式请在编辑器中另存为新格式'}
+window.addEventListener('message',async e=>{if(e.origin!==location.origin||e.source!==frame.contentWindow)return;const {type,payload={},id}=e.data||{};
+ if(type==='document:ready'||type==='document:state')openDocument();
+ if(type==='document:opened'){opened=true;clearTimeout(openTimeout);save.disabled=legacy;status.textContent=legacy?'旧版格式请在编辑器中另存为新格式':'已打开原文件'}
+ if(type==='document:dirty-changed'&&payload.dirty){dirty=true;lastChange++;status.textContent='有未保存的更改'}
+ if(type==='document:error'){pending=null;save.disabled=legacy||!opened;status.textContent='编辑器操作失败：'+(payload.message||'未知错误')}
+ if(type==='document:saved'&&id===pending){const generation=lastChange;try{if(!payload.file)throw Error('编辑器未返回文件');const r=await fetch('/_office-save/'+token,{method:'POST',body:payload.file});const msg=await r.text();if(!r.ok)throw Error(msg.replace(/<[^>]*>/g,' ').slice(0,180));dirty=!!payload.dirty||lastChange!==generation;status.textContent=dirty?'已保存；仍有后续更改':'已保存到原文件'}catch(err){dirty=true;status.textContent='保存失败：'+err.message}finally{pending=null;save.disabled=legacy}}
+});
+window.addEventListener('beforeunload',e=>{if(dirty||pending){e.preventDefault();e.returnValue=''}});
+// The document editor creates nested, same-origin frames after it loads.
+// Keyboard events do not bubble between frames, so register in each document.
+const boundDocuments=new WeakSet();
+function bindSaveKeys(win){
+ try{
+  const doc=win.document;
+  if(!boundDocuments.has(doc)){
+   boundDocuments.add(doc);
+   win.addEventListener('keydown',e=>{
+    if(!legacy&&(e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){
+     e.preventDefault();e.stopImmediatePropagation();saveOriginal();
+    }
+   },true);
+  }
+  for(const child of doc.querySelectorAll('iframe')) if(child.contentWindow)bindSaveKeys(child.contentWindow);
+ }catch(_){}
+}
+frame.addEventListener('load',()=>bindSaveKeys(frame.contentWindow));
+const keyBindingTimer=setInterval(()=>bindSaveKeys(frame.contentWindow),500);
+window.addEventListener('pagehide',()=>clearInterval(keyBindingTimer));
+</script></html>

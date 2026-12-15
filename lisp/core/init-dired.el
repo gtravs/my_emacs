@@ -381,6 +381,30 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
                 (unless (eq style 'locked) (my/dired-locate-file window file target)))
             (error (message "目录跟随失败：%s" (error-message-string err)))))))))
 
+(defvar my/dired-follow-timers (make-hash-table :test #'eq)
+  "Pending per-editor directory follow timers.")
+(defun my/dired-follow-window-changes (&optional frame)
+  "Schedule follow updates for editors with an explicitly paired directory."
+  (dolist (editor (window-list (or frame (selected-frame)) 'nomini))
+    (when (and (or (my/dired-associated-windows editor)
+                   (window-parameter editor 'my-dired-hidden-panels))
+               (not (eq (window-parameter editor 'my-dired-last-follow-buffer)
+                        (window-buffer editor))))
+      (let ((buffer (window-buffer editor))
+            (old (gethash editor my/dired-follow-timers)))
+        (set-window-parameter editor 'my-dired-last-follow-buffer buffer)
+        (when (timerp old) (cancel-timer old))
+        (puthash editor
+                 (run-with-idle-timer
+                  0.12 nil
+                  (lambda ()
+                    (remhash editor my/dired-follow-timers)
+                    (when (and (window-live-p editor) (eq (window-buffer editor) buffer)
+                               (not (bound-and-true-p my/ssh-group-changing)))
+                      (my/dired-sync-paired-directory editor))))
+                 my/dired-follow-timers)))))
+(add-hook 'window-buffer-change-functions #'my/dired-follow-window-changes)
+
 (defun my/dired-paired-windows (window)
   "返回 WINDOW 所属的代码窗口及其明确关联的目录窗口。"
   (let* ((candidate (window-parameter window 'my-dired-editor-window))

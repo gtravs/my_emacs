@@ -50,11 +50,19 @@
 (require 'init-project)     ; 内置 project.el 与项目入口
 (require 'init-dired)       ; Dired 预览与文件管理（需先于 init-ui：标签栏引用其变量）
 (require 'init-shell)       ; Eshell / ansi-term / 异步命令
+(require 'init-ssh-dashboard) ; SSH 主机工作台
+(require 'init-ssh-host-preferences) ; 服务器名称、置顶和最近目录
+(require 'init-ssh-workspace) ; 远程侧栏、Web 与后台传输
+(require 'init-ssh-close-isolation) ; C-q 远程工作台缓冲区隔离
+(require 'init-ssh-workspace-group) ; 远程工作台整体切换
+(require 'init-ssh-connection-check) ; SSH 连接检测
 (require 'init-server)      ; 终端打开文件时复用已运行的 Emacs
 
 ;; 外观
 (require 'init-ui)          ; 字体、主题、模式行、标签栏
 (require 'init-bear)        ; 无文件时的小熊
+(require 'init-gui-shadow-guard) ; 图形界面切换时隐藏底层文本
+(require 'init-bear-rhythm) ; 本机音乐节奏驱动小熊动画
 (require 'init-launcher)    ; 中文统一启动器
 
 ;; 编程能力：LSP 通过 mode hook 生效，与语言模块的加载顺序无关。
@@ -73,6 +81,9 @@
 (require 'init-go)
 (require 'init-web)
 (require 'init-markdown)
+(require 'init-office)       ; Excel 与 Emacs 表格入口
+(require 'init-key-audit)    ; 快捷键检查与单项恢复
+(require 'init-command-zh)   ; 常用内置命令中文查询
 
 ;; 个人覆盖：lisp/local/init-local.el（不纳入版本管理），适合放密钥、机器专属路径。
 (when (file-exists-p (expand-file-name "lisp/local/init-local.el" my/emacs-dir))

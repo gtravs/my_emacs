@@ -24,8 +24,8 @@
 (defun my/bear-egaf-bear (size)
   "生成 SIZE 大小的小熊与星光矢量画。"
   (let* ((blink (= (mod my/bear-frame-number 120) 115))
-         (dancing (eq (alist-get 'music my/bear-live-data) t))
-         (phase (* my/bear-frame-number 0.12))
+         (dancing (my/bear-rhythm-playing-p))
+         (phase my/bear-rhythm-phase)
          (sway (if dancing (* 8.0 (sin phase)) 0.0))
          (bounce (if dancing (* 3.0 (- 1.0 (cos (* 2 phase)))) 0.0)))
     (egaf-vector :width size :height size :view-box '(240 240)
@@ -54,7 +54,7 @@
 
 (defun my/bear-egaf-music ()
   "播放音乐时显示柔和的动态均衡器。"
-  (when (eq (alist-get 'music my/bear-live-data) t)
+  (when (my/bear-rhythm-playing-p)
     (apply #'egaf-hstack :height 22.0 :gap 4.0 :align 'end
            (cl-loop for i from 0 below 9
                     for h = (+ 5.0 (* 12.0 (abs (sin (+ (* my/bear-frame-number 0.25) (* i 0.8))))))
@@ -296,6 +296,7 @@
   "音乐播放时更新 EGAF 画面；旧主页继续使用 ORIGINAL。"
   (if (my/bear-egaf-live-p)
       (progn (cl-incf my/bear-frame-number)
+             (my/bear-rhythm-advance)
              (when (zerop (mod my/bear-frame-number 3))
                (ignore-errors (egaf-refresh my/bear-egaf-app))))
     (apply original args)))

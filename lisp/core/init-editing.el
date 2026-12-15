@@ -210,11 +210,9 @@
 ;; 关闭缓冲区：C-q / C-S-q
 ;; ===========================================================================
 (defun my-ultimate-kill-buffer-and-window ()
-  "在当前窗口隐藏文件，或关闭非文件缓冲区；保留当前窗口。"
+  "关闭当前缓冲区并保留当前窗口；未保存文件遵守正常确认。"
   (interactive)
-  (if buffer-file-name
-      (bury-buffer)
-    (kill-buffer (current-buffer))))
+  (kill-buffer (current-buffer)))
 
 (defun my/kill-buffer-hard ()
   "关闭当前缓冲区、其关联进程及当前分屏；保留 Emacs 的确认提示。"
@@ -230,7 +228,7 @@
         (when (and (window-live-p window) (not (one-window-p t)))
           (delete-window window))))))
 
-;; C-q：隐藏文件或关闭非文件缓冲区，保留当前窗口。
+;; C-q：关闭当前缓冲区，保留当前窗口。
 ;; C-S-q：关闭缓冲区和关联进程；C-c q 保留给不能区分组合键的终端。
 (global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
 (global-set-key (kbd "C-S-q") #'my/kill-buffer-hard)
@@ -339,7 +337,12 @@
                      (lambda (buffer)
                        (let ((name (buffer-name buffer)))
                          (and name (not (string-prefix-p " " name))
-                              (not (minibufferp buffer)))))
+                              (not (and (boundp 'my/ssh-workspace-sidebar-buffer)
+                                        (equal name my/ssh-workspace-sidebar-buffer)))
+                              (not (minibufferp buffer))
+                              ;; 预览属于 Markdown 工作区，不作为独立切换目标。
+                              (not (and (fboundp 'etaf-md--preview-buffer-p)
+                                        (etaf-md--preview-buffer-p buffer))))))
                      (buffer-list)))
          ;; 所有浏览器页面共享缓冲区循环中的一个位置；当前页面优先，
          ;; 离开浏览器后则保留最近访问的页面。
@@ -549,7 +552,31 @@
 (global-set-key (kbd "M-%") #'my/query-replace-buffer-or-region)
 (global-set-key (kbd "C-M-%") #'my/query-replace-regexp-buffer-or-region)
 (global-set-key (kbd "M-S-%") #'my/query-replace-regexp-buffer-or-region)
-(global-set-key (kbd "C-c d l") #'duplicate-dwim)
+(defun my/duplicate-lines-below (&optional count)
+  "Duplicate the current line or lines touched by the region below them COUNT times."
+  (interactive "*p")
+  (setq count (or count 1))
+  (when (> count 0)
+    (cond
+     ((bound-and-true-p rectangle-mark-mode) (duplicate-dwim count))
+     ((not (use-region-p)) (duplicate-line count))
+     (t
+      (let* ((start (save-excursion (goto-char (region-beginning)) (line-beginning-position)))
+             (finish (save-excursion
+                       (goto-char (region-end))
+                       (unless (and (> (point) start) (bolp)) (forward-line 1))
+                       (point)))
+             (text (buffer-substring start finish))
+             (ends-with-newline (and (> (length text) 0)
+                                     (eq (aref text (1- (length text))) ?\n))))
+        (save-excursion
+          (goto-char finish)
+          (dotimes (_ count)
+            (unless ends-with-newline (insert "\n"))
+            (insert text)))
+        (setq deactivate-mark nil))))))
+
+(global-set-key (kbd "C-c d l") #'my/duplicate-lines-below)
 
 ;; 中文快捷键手册和当前环境的动态命令查询。
 (defconst my/key-guide-file (expand-file-name "docs/快捷键手册.md" my/emacs-dir)

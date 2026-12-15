@@ -57,10 +57,13 @@
                     (push (my/bear-search-item kind label value detail) items))))
       (dolist (item '(("快捷键手册" . my/key-guide-open)
                       ("搜索快捷键" . my/key-guide-search)
+                      ("中文内置命令" . my/command-zh-search)
                       ("所有快捷键" . my/key-guide-all-bindings)
                       ("搜索命令" . my/key-guide-all-commands)
                       ("远程文件 SSH" . my/ssh-remote-files)
-                      ("远程终端 SSH" . my/ssh-remote-terminal)))
+                      ("远程终端 SSH" . my/ssh-remote-terminal)
+                      ("表格工作台" . my/office-menu)
+                      ("网页 Office" . my/office-web-open)))
         (add 'command (car item) (cdr item) "帮助"))
       (unless (string-empty-p q)
         (dolist (item (my/launcher-app-items))
@@ -204,6 +207,12 @@
     (my/bear-egaf-select-tab 'search)
     (my/bear-search-start)
     (egaf-focus my/bear-egaf-app 'bear-search-input)))
+
+(defun my/bear-search-send-to-raycast ()
+  "Send the Bear search input to Raycast without changing the query."
+  (interactive)
+  (require 'init-launcher)
+  (my/launcher-raycast-search my/bear-search-query))
 
 (defun my/bear-search-move (direction)
   "按 DIRECTION 移动当前搜索结果。"
@@ -363,7 +372,7 @@
                        :on-click (lambda (_event) (my/bear-search-reveal item t))))))
     (egaf-hstack :width 'fill :justify 'between :align 'center
       (egaf-text (if (string-empty-p my/bear-search-status)
-                     "↑↓ / C-p C-n 选择 · 回车打开 · 点击结果"
+                     "↑↓ / C-p C-n 选择 · 回车打开 · C-c C-r Raycast"
                    my/bear-search-status)
                  :size 10.0 :color "#9390a4")
       (egaf-button "Raycast" :variant 'ghost :size 'xs
@@ -374,6 +383,7 @@
   (unless (advice-member-p #'my/bear-search-editable-keys 'egaf--editable-handle-action)
     (advice-add 'egaf--editable-handle-action :around #'my/bear-search-editable-keys)))
 (with-eval-after-load 'init-launcher
-  (define-key my/bear-mode-map (kbd "/") #'my/bear-search-focus))
+  (define-key my/bear-mode-map (kbd "/") #'my/bear-search-focus)
+  (define-key my/bear-mode-map (kbd "C-c C-r") #'my/bear-search-send-to-raycast))
 (provide 'init-bear-search)
 ;;; init-bear-search.el ends here
