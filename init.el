@@ -43,6 +43,7 @@
 
 ;; 基础能力
 (require 'init-env)         ; 包管理、PATH、代理、缓存与备份目录
+(require 'init-proxy-control) ; Emacs 代理与 Clash 控制
 (require 'init-editing)     ; 编辑行为、窗口与通用快捷键
 (require 'init-completion)  ; Ivy 系列 + Company + YASnippet
 
@@ -71,6 +72,7 @@
 (require 'init-debug)       ; dap-mode 调试
 (require 'init-git)         ; Magit
 (require 'init-browse)      ; 浏览器
+(require 'init-browser-sidebar) ; 浏览器书签侧边栏
 (require 'init-codex)       ; Codex 代码咨询：C-c a c
 (require 'init-deepseek)    ; DeepSeek 代码咨询：C-c d c
 

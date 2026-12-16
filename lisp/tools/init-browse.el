@@ -46,13 +46,74 @@
 (require 'url-util)
 (require 'subr-x)
 
-(defcustom my/embedded-search-url "https://duckduckgo.com/?q=%s"
-  "内嵌搜索地址，%s 会替换为经过 URL 编码的关键词。"
-  :type 'string :group 'browse-url)
-
-;; 重载时把之前的默认 Google 地址迁移到 DuckDuckGo，保留其他自定义地址。
-(when (equal my/embedded-search-url "https://www.google.com/search?q=%s")
-  (setq my/embedded-search-url "https://duckduckgo.com/?q=%s"))
+(defcustom my/embedded-search-engine 'duckduckgo
+  "内嵌搜索默认使用的搜索引擎。"
+  :type '(choice (const duckduckgo) (const google) (const bing) (const baidu))
+  :group 'browse-url)
+(defcustom my/embedded-search-timeout 12
+  "搜索页面加载超过此秒数时尝试下一个引擎。"
+  :type 'integer :group 'browse-url)
+(defcustom my/embedded-search-engines
+  '((duckduckgo . "https://duckduckgo.com/?q=%s")
+    (google . "https://www.google.com/search?q=%s")
+    (bing . "https://www.bing.com/search?q=%s")
+    (baidu . "https://www.baidu.com/s?wd=%s"))
+  "可选搜索引擎；顺序也用于超时后的回退。"
+  :type '(alist :key-type symbol :value-type string) :group 'browse-url)
+(defvar-local my/embedded-search--pending nil)
+(defvar-local my/embedded-search--timer nil)
+(defun my/embedded-search--clear ()
+  (when (timerp my/embedded-search--timer) (cancel-timer my/embedded-search--timer))
+  (setq my/embedded-search--timer nil my/embedded-search--pending nil))
+(defun my/embedded-search--same-origin-p (url expected)
+  (and (stringp url) (stringp expected)
+       (equal (url-host (url-generic-parse-url url))
+              (url-host (url-generic-parse-url expected)))))
+(defun my/embedded-search--fallback (buffer expected)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (and my/embedded-search--pending
+                 (equal expected (plist-get my/embedded-search--pending :url))
+                 (my/embedded-search--same-origin-p egfx-browser--url expected))
+        (when (timerp my/embedded-search--timer) (cancel-timer my/embedded-search--timer))
+        (let ((remaining (plist-get my/embedded-search--pending :remaining))
+              (query (plist-get my/embedded-search--pending :query)))
+          (if (null remaining)
+              (progn (my/embedded-search--clear) (message "搜索超时，所有备用引擎均已尝试"))
+            (let* ((engine (car remaining))
+                   (url (format (cdr (assq engine my/embedded-search-engines)) query)))
+              (setq my/embedded-search--pending (list :url url :query query :remaining (cdr remaining)))
+              (message "搜索超时，正在切换到 %s" engine)
+              (egfx-browser-goto url)
+              (setq my/embedded-search--timer
+                    (run-at-time my/embedded-search-timeout nil #'my/embedded-search--fallback buffer url)))))))))
+(defun my/embedded-search--event (buffer ev)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when my/embedded-search--pending
+        (let ((url (plist-get ev :url)) (expected (plist-get my/embedded-search--pending :url)))
+          (pcase (plist-get ev :type)
+            ('nav-changed
+             (when (and (stringp url) (not (string-empty-p url)) (not (equal url "about:blank")))
+               (cond ((not (my/embedded-search--same-origin-p url expected)) (my/embedded-search--clear))
+                     ((plist-get ev :loading) (plist-put my/embedded-search--pending :started t))
+                     ((plist-get my/embedded-search--pending :started) (my/embedded-search--clear)))))
+            ('load-error
+             (when (my/embedded-search--same-origin-p (or url egfx-browser--url) expected)
+               (if (or (equal (plist-get ev :code) -1001)
+                       (or (string-match-p "timed? ?out" (downcase (or (plist-get ev :message) "")))
+                           (string-match-p "超时" (or (plist-get ev :message) ""))))
+                   (run-at-time 0 nil #'my/embedded-search--fallback buffer expected)
+                 (my/embedded-search--clear))))))))))
+(with-eval-after-load 'egfx-browser-app
+  (unless (advice-member-p #'my/embedded-search--event 'egfx-browser--handle-native-event)
+    (advice-add 'egfx-browser--handle-native-event :after #'my/embedded-search--event)))
+(defun my/embedded-search-select-engine (engine)
+  "选择后续内嵌搜索使用的 ENGINE。"
+  (interactive (list (intern (completing-read "搜索引擎: " (mapcar (lambda (x) (symbol-name (car x))) my/embedded-search-engines) nil t))))
+  (setq my/embedded-search-engine engine)
+  (customize-save-variable 'my/embedded-search-engine engine)
+  (message "内嵌搜索引擎：%s" engine))
 
 (defun my/embedded-browser-open (url)
   "在旁边的窗口打开 URL；图形界面使用 EGFX，终端使用 EWW。"
@@ -69,15 +130,78 @@
       (select-window window)
       (eww url))))
 
-(defun my/embedded-search (query)
-  "搜索选中的文字；没有选区时提示输入 QUERY。"
+(defvar my/embedded-search--choice nil)
+(defvar my/embedded-search--picker-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'my/embedded-search--pick-click)
+    map))
+(defun my/embedded-search--picker-refresh ()
+  (let ((inhibit-read-only t) (pos (point-min)) (end (minibuffer-prompt-end)))
+    (while (< pos end)
+      (let ((engine (get-text-property pos 'search-engine))
+            (next (next-single-property-change pos 'search-engine nil end)))
+        (when engine (put-text-property pos next 'face
+                                        (if (eq engine my/embedded-search--choice)
+                                            'highlight 'minibuffer-prompt)))
+        (setq pos next)))))
+(defun my/embedded-search--pick-click (event)
+  "用鼠标选择本次搜索引擎。"
+  (interactive "e")
+  (let* ((position (event-start event)) (window (posn-window position))
+         (point (posn-point position)))
+    (when (and (window-live-p window) (integer-or-marker-p point))
+      (with-current-buffer (window-buffer window)
+        (when-let* ((engine (get-text-property point 'search-engine)))
+          (setq my/embedded-search--choice engine)
+          (my/embedded-search--picker-refresh))))))
+(defun my/embedded-search--pick-next ()
+  "循环选择本次搜索引擎。"
+  (interactive)
+  (let* ((engines (mapcar #'car my/embedded-search-engines))
+         (tail (memq my/embedded-search--choice engines)))
+    (setq my/embedded-search--choice (or (cadr tail) (car engines)))
+    (my/embedded-search--picker-refresh)))
+(defun my/embedded-search--read (initial)
+  "显示引擎选择栏并读取搜索词 INITIAL。"
+  (let* ((my/embedded-search--choice my/embedded-search-engine)
+         (map (make-composed-keymap (let ((keys (make-sparse-keymap)))
+                                      (define-key keys (kbd "C-<right>") #'my/embedded-search--pick-next)
+                                      (define-key keys (kbd "M-<right>") #'my/embedded-search--pick-next)
+                                      keys)
+                                    minibuffer-local-map))
+         (bar (mapconcat
+               (lambda (entry)
+                 (let* ((engine (car entry))
+                        (label (or (cdr (assq engine '((duckduckgo . "DuckDuckGo") (google . "Google") (bing . "Bing") (baidu . "百度"))))
+                                   (symbol-name engine))))
+                   (propertize (format " %s " label) 'search-engine engine
+                               'face (if (eq engine my/embedded-search--choice) 'highlight 'minibuffer-prompt)
+                               'mouse-face 'highlight 'help-echo "点击选择搜索引擎"
+                               'keymap my/embedded-search--picker-map)))
+               my/embedded-search-engines "  "))
+         (prompt (concat bar "  （点击或 C-→ 切换）\n搜索："))
+         (query (read-from-minibuffer prompt initial map)))
+    (list query my/embedded-search--choice)))
+
+(defun my/embedded-search (query &optional engine)
+  "搜索 QUERY，ENGINE 为本次选择的搜索引擎。"
   (interactive
-   (list (if (use-region-p)
-             (buffer-substring-no-properties (region-beginning) (region-end))
-           (read-string "内嵌搜索: "))))
+   (my/embedded-search--read
+    (when (use-region-p) (buffer-substring-no-properties (region-beginning) (region-end)))) )
   (when (string-empty-p (string-trim query)) (user-error "搜索内容不能为空"))
-  (my/embedded-browser-open
-   (format my/embedded-search-url (url-hexify-string query))))
+  (let* ((engine (or engine my/embedded-search-engine))
+         (template (cdr (assq engine my/embedded-search-engines)))
+         (encoded (url-hexify-string query)))
+    (unless template (user-error "未知搜索引擎：%s" engine))
+    (let* ((url (format template encoded)) (buffer (my/embedded-browser-open url)))
+      (when (and (buffer-live-p buffer) (with-current-buffer buffer (derived-mode-p 'egfx-browser-mode)))
+        (with-current-buffer buffer
+          (my/embedded-search--clear)
+          (setq my/embedded-search--pending
+                (list :url url :query encoded :remaining (delq engine (mapcar #'car my/embedded-search-engines))))
+          (setq my/embedded-search--timer
+                (run-at-time my/embedded-search-timeout nil #'my/embedded-search--fallback buffer url))
+          (add-hook 'kill-buffer-hook #'my/embedded-search--clear nil t))))))
 
 (defun my/embedded-open-url (url)
   "在 Emacs 的浏览器窗口打开 URL。"
@@ -122,11 +246,33 @@
 (defun my/egfx-no-memory-suggestions (_query candidates _table)
   "只返回 CANDIDATES，不在地址栏显示网页记忆。"
   candidates)
+(defun my/egfx-filter-omnibar-candidates (result)
+  "隐藏历史和远程端口建议，保留书签、标签和搜索入口。"
+  (let ((table (cdr result)))
+    (cons (cl-remove-if (lambda (candidate)
+                          (memq (plist-get (gethash candidate table) :kind)
+                                '(history remote-port)))
+                        (car result))
+          table)))
 (defun my/egfx-no-url-input-history (original &rest args)
   "调用 ORIGINAL 时不保留地址栏输入。"
   (let ((history-add-new-input nil)) (apply original args)))
+(defun my/egfx-edit-url-without-history ()
+  "编辑当前地址，但不保存输入历史。"
+  (interactive)
+  (egfx-browser--ensure-buffer)
+  (let* ((egfx-browser--editing-url (current-buffer))
+         (history-add-new-input nil)
+         (next (read-string "URL: " egfx-browser--url)))
+    (unless (string-empty-p (string-trim next))
+      (egfx-browser-goto next))))
+(with-eval-after-load 'egfx-browser-app
+  (unless (advice-member-p #'my/egfx-edit-url-without-history 'egfx-browser-edit-url)
+    (advice-add 'egfx-browser-edit-url :override #'my/egfx-edit-url-without-history)))
 (with-eval-after-load 'egfx-browser-omnibar
   (setq egfx-browser--url-history nil)
+  (unless (advice-member-p #'my/egfx-filter-omnibar-candidates 'egfx-browser--omnibar-candidates)
+    (advice-add 'egfx-browser--omnibar-candidates :filter-return #'my/egfx-filter-omnibar-candidates))
   (unless (advice-member-p #'my/egfx-no-memory-suggestions 'egfx-browser--omnibar-with-memory)
     (advice-add 'egfx-browser--omnibar-with-memory :override #'my/egfx-no-memory-suggestions))
   (unless (advice-member-p #'my/egfx-no-url-input-history 'egfx-browser--omnibar-read)

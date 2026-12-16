@@ -89,6 +89,12 @@
     (setq my/ssh-workspace-host (concat (if user (concat user "@") "") host))
     (my/ssh-workspace-web)))
 
+(defun my/ssh-workspace-connect-ssh ()
+  "Connect through TRAMP so SSH can prompt for host trust and password."
+  (interactive)
+  (message "正在连接 SSH；需要时请在提示区确认主机密钥或输入密码")
+  (my/ssh-workspace-files))
+
 (defun my/ssh-workspace-terminal ()
   "Show or create a Ghostel for the selected server in the content window."
   (interactive)
@@ -252,7 +258,8 @@
     (when (and (require 'egfx-mesh nil t) (not (egfx-mesh-connected-p)))
       (ignore-errors (egfx-mesh-ensure-connected nil)))
     (if (not (my/ssh-workspace-node host))
-        (progn (puthash host "尚未连接 Mesh；可点击连接。" my/ssh-workspace-service-status)
+        (progn (remhash host my/ssh-workspace-services)
+               (puthash host "尚未连接 Mesh；可点击连接。" my/ssh-workspace-service-status)
                (my/ssh-workspace-refresh-views))
       (puthash host "正在查找服务…" my/ssh-workspace-service-status)
       (my/ssh-workspace-refresh-views)
@@ -269,6 +276,7 @@
               (my/ssh-workspace-refresh-views))))
         (lambda (error-data)
           (when (= generation my/ssh-workspace-service-generation)
+            (remhash host my/ssh-workspace-services)
             (puthash host (format "获取服务失败：%s" (my/ssh-workspace-error-text error-data))
                      my/ssh-workspace-service-status)
             (my/ssh-workspace-refresh-views)))))))
@@ -420,6 +428,12 @@
           (egaf-button (format "选择服务器 (%d)" (length hosts)) :variant 'ghost :size 'xs
                        :on-click (lambda (_e) (my/ssh-workspace-choose-host)))
           (when my/ssh-workspace-host
+            (egaf-button "连接 SSH（按需输入密码）" :variant 'ghost :size 'xs
+                         :on-click (lambda (_e) (my/ssh-workspace-connect-ssh))))
+          (when my/ssh-workspace-host
+            (egaf-button "移除当前服务器" :variant 'ghost :size 'xs
+                         :on-click (lambda (_e) (my/ssh-host-delete-current))))
+          (when my/ssh-workspace-host
             (egaf-button "服务器设置" :variant 'ghost :size 'xs
                          :on-click (lambda (_e) (my/ssh-host-settings))))
           (when my/ssh-workspace-host
@@ -447,7 +461,7 @@
                        :on-click (lambda (_e) (my/ssh-workspace-new-terminal)))
           (my/ssh-workspace-button "远程文件" "Dired" "F" #'my/ssh-workspace-files)
           (my/ssh-workspace-button "文件传输" "队列与进度" "U/D" #'my/ssh-workspace-show-transfers)
-          (egaf-text "a 添加 · s 服务器 · p 测试 · q 关闭" :size 10.0 :color "#9693a7" :ellipsis t))))))
+          (egaf-text "a 添加 · s 服务器 · c 连接 · p 测试" :size 10.0 :color "#9693a7" :ellipsis t))))))
 
 (defun my/ssh-workspace-web-render (_app _style width height)
   (let* ((host my/ssh-workspace-host) (status (or (gethash host my/ssh-workspace-service-status) "选择服务器"))
@@ -475,7 +489,9 @@
                         (let* ((number (alist-get 'port item)) (title (or (alist-get 'title item) (alist-get 'process item) "监听服务"))
                                (verified (eq (alist-get 'http_verified item) t)))
                           (my/ssh-workspace-button (format ":%s  %s" number title)
-                            (if verified "已验证为 HTTP 服务" "未验证是否为 HTTP") "打开"
+                            (if (eq (my/ssh-check-state host) 'failed)
+                                "上次发现的记录 · SSH 不可用，请刷新验证"
+                              (if verified "上次发现时已验证为 HTTP 服务" "上次发现的记录 · 未验证是否为 HTTP")) "打开"
                             (lambda () (my/ssh-workspace-open-port number)) "#8fbbe9"))) ports)))
           (egaf-button "+ 手动输入远程端口" :variant 'ghost :size 'sm
                        :on-click (lambda (_e) (call-interactively #'my/ssh-workspace-open-port)))
@@ -792,6 +808,7 @@
     (dolist (pair '(("a" . my/ssh-workspace-add-host) ("s" . my/ssh-workspace-choose-host)
                     ("w" . my/ssh-workspace-web) ("t" . my/ssh-workspace-terminal)
                     ("e" . my/ssh-workspace-select-session) ("n" . my/ssh-workspace-new-terminal)
+                    ("c" . my/ssh-workspace-connect-ssh)
                     ("p" . my/ssh-workspace-test-connection)
                     ("f" . my/ssh-workspace-files) ("u" . my/ssh-workspace-upload)
                     ("d" . my/ssh-workspace-download) ("q" . my/ssh-workspace-close-sidebar)))

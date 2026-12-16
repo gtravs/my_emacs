@@ -76,12 +76,6 @@
   :type 'regexp
   :group 'environment)
 
-(when my/proxy-url
-  (setq url-proxy-services `(("no_proxy" . ,my/no-proxy-regexp)
-                             ("http"     . ,(string-remove-prefix "http://" my/proxy-url))
-                             ("https"    . ,(string-remove-prefix "http://" my/proxy-url))))
-  (setenv "http_proxy" my/proxy-url)
-  (setenv "https_proxy" my/proxy-url))
 
 ;; ===========================================================================
 ;; 从登录 Shell 继承环境变量

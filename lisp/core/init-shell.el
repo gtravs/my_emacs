@@ -74,6 +74,29 @@
   (let ((buffer (ghostel-shell-command command)))
     (pop-to-buffer buffer)))
 
+(defcustom my/ssh-connection-timeout 8
+  "Maximum seconds for SSH to establish the network connection."
+  :type 'integer :group 'tramp)
+(defcustom my/ssh-tramp-connection-timeout 15
+  "Maximum seconds for TRAMP to establish an SSH session, excluding password input."
+  :type 'integer :group 'tramp)
+(defvar my/ssh--tramp-managed-args nil)
+(defun my/ssh-configure-tramp-timeouts ()
+  "Apply bounded connection waits to TRAMP's ssh method, preserving interactive auth."
+  (when-let* ((method (assoc "ssh" tramp-methods))
+              (args-entry (assq 'tramp-login-args (cdr method))))
+    (let* ((args (cl-remove-if (lambda (arg) (member arg my/ssh--tramp-managed-args))
+                               (cadr args-entry)))
+           (timeout (max 1 my/ssh-connection-timeout)))
+      (setq my/ssh--tramp-managed-args
+            `(("-o" ,(format "ConnectTimeout=%d" timeout)) ("-o" "ConnectionAttempts=1")))
+      (setcar (cdr args-entry) (append my/ssh--tramp-managed-args args))
+      (if-let* ((timeout-entry (assq 'tramp-connection-timeout (cdr method))))
+          (setcar (cdr timeout-entry) (max 1 my/ssh-tramp-connection-timeout))
+        (setcdr method (cons (list 'tramp-connection-timeout (max 1 my/ssh-tramp-connection-timeout))
+                             (cdr method)))))))
+(with-eval-after-load 'tramp (my/ssh-configure-tramp-timeouts))
+
 (defvar my/ssh-host-history nil "本次 Emacs 会话输入过的 SSH 主机。")
 (defvar my/ssh-saved-hosts nil "本机保存的 SSH 主机别名，不包含认证信息。")
 (defvar my/ssh-saved-hosts-loaded nil)
