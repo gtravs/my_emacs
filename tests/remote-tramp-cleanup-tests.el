@@ -6,6 +6,7 @@
 (setq comp-enable-subr-trampolines nil)
 (defvar my/ssh-workspace-host nil)
 (defvar my/ssh-workspace-window nil)
+(defvar-local my/ssh-group-member nil)
 (defvar my/ssh-workspace-sidebar-buffer " *ssh-cleanup-test-sidebar*")
 (defvar my/ssh-workspace-web-buffer "*remote-web-test*")
 (defvar my/ssh-workspace-transfers-buffer "*remote-transfer-test*")
@@ -27,6 +28,8 @@
                        my/ssh-group--schedule-tramp-prefix my/ssh-group--schedule-tramp-cleanup
                        my/ssh-group--window-leaves my/ssh-group--remote-code-window-p
                        my/ssh-group--content-window-p my/ssh-group--layout-root
+                       my/ssh-group-sidebar my/ssh-group-buffer-p my/ssh-group-active-p
+                       my/ssh-group-remove-sidebar my/ssh-group-hard-close-advice
                        my/ssh-group--server-prefix my/ssh-group--server-buffer-p my/ssh-group-close)))
             (eval form t))))
     (end-of-file nil)))
@@ -176,4 +179,36 @@
             (should-not (buffer-live-p web)))
         (dolist (item (list directory web))
           (when (buffer-live-p item) (kill-buffer item)))))))
+(ert-deftest remote-sidebar-hard-close-removes-hidden-workbench-panels ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let* ((directory (generate-new-buffer " *sidebar-close-directory*"))
+           (file (generate-new-buffer " *sidebar-close-file*"))
+           (web (get-buffer-create my/ssh-workspace-web-buffer))
+           (transfers (get-buffer-create my/ssh-workspace-transfers-buffer))
+           (side (get-buffer-create my/ssh-workspace-sidebar-buffer))
+           (my/ssh-workspace-window (selected-window))
+           (my/ssh-workspace-host "test@host")
+           (my/ssh-group-last-files (make-hash-table :test #'equal)))
+      (unwind-protect
+          (progn
+            (with-current-buffer directory
+              (setq default-directory "/ssh:test@host:/tmp/" my/ssh-group-member t))
+            (with-current-buffer file (setq buffer-file-name "/ssh:test@host:/tmp/file.c"))
+            (set-window-buffer my/ssh-workspace-window directory)
+            (set-window-buffer (split-window-right) file)
+            (select-window (display-buffer-in-side-window side '((side . left) (window-width . 12))))
+            (should (my/ssh-group-active-p))
+            (cl-letf (((symbol-function 'my/ssh-close-normal-fallback) (lambda () (get-buffer-create "*scratch*")))
+                      ((symbol-function 'my/ssh-group--schedule-tramp-cleanup) #'ignore))
+              (my/ssh-group-hard-close-advice (lambda (&rest _) (error "wrong close route"))))
+            (should-not (buffer-live-p directory))
+            (should-not (buffer-live-p file))
+            (should-not (buffer-live-p web))
+            (should-not (buffer-live-p transfers))
+            (should-not (buffer-live-p side)))
+        (dolist (item (list directory file web transfers side))
+          (when (buffer-live-p item)
+            (with-current-buffer item (setq buffer-file-name nil) (set-buffer-modified-p nil))
+            (kill-buffer item)))))))
 (ert-run-tests-batch-and-exit)

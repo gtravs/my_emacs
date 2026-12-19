@@ -352,7 +352,10 @@
                                                 (mapconcat #'identity others "、")))))
          (prefixes (cons prefix (and all-servers others)))
          (buffers (delete-dups
-                   (append (list buffer) (mapcar #'window-buffer group-windows)
+                   (append (delq nil (list buffer
+                                           (get-buffer my/ssh-workspace-web-buffer)
+                                           (get-buffer my/ssh-workspace-transfers-buffer)))
+                           (mapcar #'window-buffer group-windows)
                            (seq-filter (lambda (item) (let ((p (my/ssh-group--server-prefix item)))
                                                        (and p (member p prefixes))))
                                        (buffer-list)))))
