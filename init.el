@@ -49,6 +49,7 @@
 
 ;; 工作流
 (require 'init-project)     ; 内置 project.el 与项目入口
+(require 'init-project-compare) ; 中文文件与项目对比
 (require 'init-dired)       ; Dired 预览与文件管理（需先于 init-ui：标签栏引用其变量）
 (require 'init-shell)       ; Eshell / ansi-term / 异步命令
 (require 'init-ssh-dashboard) ; SSH 主机工作台
@@ -61,6 +62,7 @@
 
 ;; 外观
 (require 'init-ui)          ; 字体、主题、模式行、标签栏
+(require 'init-mo-status)   ; 系统状态栏与 Mole 采样
 (require 'init-bear)        ; 无文件时的小熊
 (require 'init-gui-shadow-guard) ; 图形界面切换时隐藏底层文本
 (require 'init-bear-rhythm) ; 本机音乐节奏驱动小熊动画
@@ -94,6 +96,12 @@
 ;; Custom 设置最后加载，确保它覆盖模块默认值。
 (when (file-exists-p custom-file)
   (load custom-file 'noerror))
+
+;; 自定义快捷键保护与空闲时冲突检查。
+(require 'init-shortcut-priority)
+(require 'init-shortcut-conflicts)
+(my/protected-shortcuts-enable)
+(my/shortcut-conflict-enable)
 
 (provide 'init)
 

@@ -8,6 +8,8 @@
     (let ((name (buffer-name buffer)))
       (cond ((and (boundp 'my/ssh-workspace-sidebar-buffer) (equal name my/ssh-workspace-sidebar-buffer)) "#171820")
             ((and (boundp 'my/bear-buffer-name) (equal name my/bear-buffer-name)) "#14151a")
+            ((and (boundp 'my/project-compare--dashboard) (equal name my/project-compare--dashboard)) "#14151a")
+            ((and (boundp 'my/proxy--buffer) (equal name my/proxy--buffer)) "#14151a")
             ((and (boundp 'my/ssh-workspace-web-buffer) (equal name my/ssh-workspace-web-buffer)) "#14151a")
             ((and (boundp 'my/ssh-workspace-transfers-buffer) (equal name my/ssh-workspace-transfers-buffer)) "#14151a")))))
 (defun my/gui-shadow-clear-window (window)

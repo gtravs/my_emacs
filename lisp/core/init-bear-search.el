@@ -10,12 +10,12 @@
 (defvar my/bear-search-process nil "后台文件索引进程。")
 (defvar my/bear-search-generation 0 "搜索序号，防止旧结果覆盖新结果。")
 (defvar my/bear-search-status "" "后台搜索状态。")
-(defconst my/bear-search-max-results 8)
+(defconst my/bear-search-page-size 4 "每次绘制的结果数；不限制搜索总数。")
+(defvar my/bear-search-last-wheel 0.0)
 
 (defun my/bear-search-refresh ()
   "当小熊主页显示搜索面板时刷新它。"
-  (when (and (eq my/bear-workbench-tab 'search)
-             (my/bear-egaf-live-p) (get-buffer-window my/bear-buffer-name t))
+  (when (and (my/bear-egaf-live-p) (get-buffer-window my/bear-buffer-name t))
     (egaf-refresh my/bear-egaf-app)))
 
 (defun my/bear-search-stop ()
@@ -85,23 +85,22 @@
       (setq items (nreverse items))
       (unless (string-empty-p q)
         (setq items (cl-stable-sort items #'< :key (lambda (item) (my/bear-search-rank item q)))))
-      (seq-take items my/bear-search-max-results))))
+      items)))
 
 (defun my/bear-search-merge-files (query generation output)
   "把匹配 QUERY 的后台文件 OUTPUT 合并到 GENERATION 的结果。"
   (when (and (= generation my/bear-search-generation) (equal query my/bear-search-query))
-    (let ((items my/bear-search-results) (seen (make-hash-table :test 'equal)))
+    (let ((items (reverse my/bear-search-results)) (seen (make-hash-table :test 'equal)))
       (dolist (item items) (when (eq (plist-get item :kind) 'file)
                              (puthash (plist-get item :value) t seen)))
       (dolist (path (split-string output "\n" t))
         (unless (gethash path seen)
           (puthash path t seen)
-          (setq items (append items (list (my/bear-search-item
-                                         'file (file-name-nondirectory (directory-file-name path))
-                                         path (abbreviate-file-name path)))))))
+          (push (my/bear-search-item
+                 'file (file-name-nondirectory (directory-file-name path))
+                 path (abbreviate-file-name path)) items)))
       (setq my/bear-search-results
-            (seq-take (cl-stable-sort items #'< :key (lambda (item) (my/bear-search-rank item query)))
-                      my/bear-search-max-results)
+            (cl-stable-sort (nreverse items) #'< :key (lambda (item) (my/bear-search-rank item query)))
             my/bear-search-selected (min my/bear-search-selected (max 0 (1- (length my/bear-search-results))))
             my/bear-search-status "")
       (my/bear-search-refresh))))
@@ -122,7 +121,7 @@
             (setq my/bear-search-process
                   (make-process
                    :name "bear-inline-file-search" :buffer nil :noquery t
-                   :command (list "/usr/bin/python3" helper "/" query)
+                   :command (list "/usr/bin/python3" helper "/" query "--all")
                    :filter (lambda (_process chunk) (setq output (concat output chunk)))
                    :sentinel (lambda (process _event)
                                (when (memq (process-status process) '(exit signal))
@@ -162,9 +161,7 @@
 (defun my/bear-search-sync-results ()
   "重新查询当前主页内容，保留搜索输入。"
   (setq my/bear-search-sync-timer nil)
-  (when (and (boundp 'my/bear-workbench-tab)
-             (eq my/bear-workbench-tab 'search)
-             (my/bear-egaf-live-p) (get-buffer-window my/bear-buffer-name t))
+  (when (and (my/bear-egaf-live-p) (get-buffer-window my/bear-buffer-name t))
     (my/bear-search-change my/bear-search-query)))
 
 (defun my/bear-search-files-changed (_event)
@@ -328,36 +325,46 @@
   "将 ITEM 渲染为第 INDEX 个可点击搜索结果。"
   (let ((selected (= index my/bear-search-selected)) (candidate item))
     (egaf-hstack :width 'fill :height 34.0 :padding '(5 10) :gap 9.0 :align 'center
-                 :bg (if selected "#35344a" "#222531") :radius 8.0
-                 :hover (list :bg "#343647")
+                 :bg (if selected "#303047" nil) :radius 6.0
+                 :hover (list :bg "#303342")
                  :on-click (lambda (_event) (my/bear-search-execute candidate))
       (egaf-text (pcase (plist-get item :kind)
                    ('app "应用") ('file "文件") ('project "项目")
                    ('buffer "缓冲") (_ "命令"))
-                 :size 10.0 :width 34.0 :color "#c4a6ee")
+                 :size 10.0 :width 34.0 :color "#a9a6ba")
       (egaf-text (plist-get item :label) :size 12.0 :color "#f0edf5" :flex 1.0 :ellipsis t)
       (egaf-text (plist-get item :detail) :size 10.0 :width 220.0 :ellipsis t :color "#a29fb2"))))
 
 (defun my/bear-search-panel (_width)
   "绘制主页中可直接输入和选择结果的搜索面板。"
-  (egaf-vstack :width 'fill :gap 8.0
+  (egaf-vstack :width 'fill :padding '(16 18) :gap 8.0
+               :bg "#191c25" :border "#303747" :border-width 1.0 :radius 16.0
     (egaf-hstack :width 'fill :justify 'between :align 'center
       (egaf-text "搜索与启动" :size 15.0 :weight 'bold :color "#eeeaf2")
       (egaf-text "应用 · 文件 · 项目 · 缓冲区 · 命令" :size 10.0 :color "#a9a6ba"))
     (egaf-editable :id 'bear-search-input :key 'bear-search-input
                    :width 'fill :height 42.0 :padding '(8 12) :size 13.0
                    :value my/bear-search-query :placeholder "搜索应用、文件、项目或命令…"
-                   :color "#f0edf5" :caret-color "#c4a6ee" :bg "#252837"
+                   :color "#f0edf5" :caret-color "#83c8bb" :bg "#252837"
                    :border "#595270" :border-width 1.0 :radius 10.0
                    :on-focus #'my/bear-search-start
                    :on-change #'my/bear-search-change :on-submit #'my/bear-search-submit)
-    (if my/bear-search-results
-        (cl-loop for item in my/bear-search-results for index from 0
-                 collect (my/bear-search-row item index))
-      (egaf-text (if (string-empty-p my/bear-search-status)
-                     "输入关键词搜索；支持 .md、.py 等文件后缀。"
-                   my/bear-search-status)
-                 :size 11.0 :color "#a9a6ba"))
+    (egaf-vstack :width 'fill :height 160.0 :gap 6.0
+                 :on-wheel (lambda (event)
+                             (let ((now (float-time)) (dy (or (plist-get event :dy) 0)))
+                               (when (and (not (zerop dy)) (> (- now my/bear-search-last-wheel) 0.12))
+                                 (setq my/bear-search-last-wheel now)
+                                 (my/bear-search-move (if (< dy 0) 1 -1)))))
+      (if my/bear-search-results
+          (let* ((start (* my/bear-search-page-size (/ my/bear-search-selected my/bear-search-page-size)))
+                 (end (min (length my/bear-search-results) (+ start my/bear-search-page-size))))
+            (cl-loop for item in (seq-subseq my/bear-search-results start end)
+                     for index from start collect (my/bear-search-row item index)))
+        (egaf-text (if (string-empty-p my/bear-search-status)
+                       "输入关键词搜索应用、文件和命令。"
+                     my/bear-search-status)
+                   :size 11.0 :color "#a9a6ba")))
+    (egaf-hstack :width 'fill :height 32.0 :gap 6.0 :align 'center
     (when-let* ((item (nth my/bear-search-selected my/bear-search-results))
                 (kind (plist-get item :kind)))
       (egaf-hstack :width 'fill :gap 6.0 :wrap t
@@ -369,15 +376,18 @@
                        :on-click (lambda (_event) (my/bear-search-reveal item))))
         (when (eq kind 'app)
           (egaf-button "应用包内容" :variant 'ghost :size 'xs
-                       :on-click (lambda (_event) (my/bear-search-reveal item t))))))
+                       :on-click (lambda (_event) (my/bear-search-reveal item t)))))))
     (egaf-hstack :width 'fill :justify 'between :align 'center
       (egaf-text (if (string-empty-p my/bear-search-status)
-                     "↑↓ / C-p C-n 选择 · 回车打开 · C-c C-r Raycast"
+                     (format "↑↓ 选择 · 回车打开   %s" (if my/bear-search-results (format "%d / %d" (1+ my/bear-search-selected) (length my/bear-search-results)) ""))
                    my/bear-search-status)
                  :size 10.0 :color "#9390a4")
       (egaf-button "Raycast" :variant 'ghost :size 'xs
                    :on-click (lambda (_event)
                                (my/launcher-raycast-search my/bear-search-query))))))
+
+(when (advice-member-p #'my/bear-search-scroll-selection 'my/bear-search-move)
+  (advice-remove 'my/bear-search-move #'my/bear-search-scroll-selection))
 
 (with-eval-after-load 'egaf
   (unless (advice-member-p #'my/bear-search-editable-keys 'egaf--editable-handle-action)

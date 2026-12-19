@@ -18,6 +18,10 @@
   (when (executable-find "python3")
     (setq python-shell-interpreter "python3")))
 
+;; S-Tab 固定用于文件标签切换，不允许 Python 模式的缩进命令覆盖它。
+(with-eval-after-load 'python
+  (define-key python-base-mode-map (kbd "<backtab>") #'tab-line-switch-to-prev-tab))
+
 ;; 虚拟环境：模式行显示当前 venv，C-c p v 切换
 (use-package pyvenv
   :ensure t

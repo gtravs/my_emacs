@@ -416,6 +416,22 @@
 (global-set-key (kbd "C-S-<tab>") #'my/cycle-buffer-previous)
 (global-set-key (kbd "<backtab>") #'tab-line-switch-to-prev-tab)
 
+;; S-Tab 固定用于文件标签切换；任何主模式若用缩进/反缩进命令占用它，
+;; 在该模式生效时恢复。只处理缩进类命令，不干预浏览器、编译等专门绑定。
+(defun my/backtab-indent-command-p (command)
+  "Return non-nil when COMMAND is an indentation or dedent command."
+  (and (symbolp command)
+       (string-match-p "\\(?:indent\\|dedent\\)" (symbol-name command))))
+
+(defun my/keep-backtab-for-file-tabs ()
+  "确保 `<backtab>' 用于文件标签切换，而不是当前主模式的缩进命令。"
+  (let ((command (key-binding (kbd "<backtab>"))))
+    (when (and (my/backtab-indent-command-p command)
+               (not (eq command #'tab-line-switch-to-prev-tab)))
+      (local-set-key (kbd "<backtab>") #'tab-line-switch-to-prev-tab))))
+
+(add-hook 'after-change-major-mode-hook #'my/keep-backtab-for-file-tabs)
+
 ;; Ghostty/tmux 使用专用终端序列区分 Tab 的修饰键。
 ;; 只影响明确编码的序列，不改变普通 Tab 或 C-i。
 (defun my/setup-terminal-tab-keys ()

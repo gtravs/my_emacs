@@ -14,26 +14,22 @@
 
 (defun my/bear-egaf-card (label value color)
   "绘制 LABEL、VALUE 和强调色 COLOR 对应的状态卡片。"
-  (egaf-vstack :height 80.0 :padding '(12 15) :gap 7.0
-               :bg "#20232e" :border "#34394a" :border-width 1.0 :radius 13.0
+  (egaf-vstack :height 70.0 :padding '(11 14) :gap 6.0
+               :bg "#1b1e29" :border "#303747" :border-width 1.0 :radius 12.0
     (egaf-hstack :gap 7.0 :align 'center
       (egaf-shape 'circle :width 7.0 :height 7.0 :r 3.5 :fill color)
       (egaf-text label :size 11.0 :color "#a8a6b8" :ellipsis t))
-    (egaf-text value :size 20.0 :weight 'medium :color color :ellipsis t)))
+    (egaf-text value :size 19.0 :weight 'bold :color color :ellipsis t)))
 
 (defun my/bear-egaf-bear (size)
   "生成 SIZE 大小的小熊与星光矢量画。"
   (let* ((blink (= (mod my/bear-frame-number 120) 115))
          (dancing (my/bear-rhythm-playing-p))
          (phase my/bear-rhythm-phase)
-         (sway (if dancing (* 8.0 (sin phase)) 0.0))
-         (bounce (if dancing (* 3.0 (- 1.0 (cos (* 2 phase)))) 0.0)))
+         (walk-phase (* (float-time) 7.0))
+         (sway (if dancing (* 8.0 (sin phase)) (* 2.0 (sin walk-phase))))
+         (bounce (if dancing (* 3.0 (- 1.0 (cos (* 2 phase)))) (* 2.0 (abs (sin walk-phase))))))
     (egaf-vector :width size :height size :view-box '(240 240)
-      '(:circle :cx 120 :cy 120 :r 106 :stroke "#393345" :line-width 1.0)
-      '(:circle :cx 120 :cy 120 :r 92 :stroke "#302d39" :line-width 1.0)
-      '(:circle :cx 64 :cy 52 :r 3 :fill "#e6bd86")
-      '(:circle :cx 190 :cy 62 :r 4 :fill "#c4a6ee")
-      '(:circle :cx 51 :cy 160 :r 2 :fill "#83c8bb")
       (when dancing
         (list :circle :cx (+ 75 sway) :cy (- 151 bounce (* 8 (sin phase))) :r 17 :fill "#806a62"))
       (when dancing
@@ -42,6 +38,11 @@
       (list :circle :cx (+ 162 sway) :cy (- 88 bounce) :r 21 :fill "#806c64")
       (list :circle :cx (+ 78 sway) :cy (- 88 bounce) :r 12 :fill "#b59688")
       (list :circle :cx (+ 162 sway) :cy (- 88 bounce) :r 12 :fill "#b59688")
+      ;; 小脚交替抬起；双手画在身体后方。
+      (list :circle :cx (+ 88 sway) :cy (- 168 bounce) :r 12 :fill "#705d57")
+      (list :circle :cx (+ 152 sway) :cy (- 168 bounce) :r 12 :fill "#705d57")
+      (list :circle :cx (+ 102 sway) :cy (- 205 bounce (* 4 (max 0 (sin walk-phase)))) :r 9 :fill "#705d57")
+      (list :circle :cx (+ 138 sway) :cy (- 205 bounce (* 4 (max 0 (- (sin walk-phase))))) :r 9 :fill "#705d57")
       (list :circle :cx (+ 120 (* 0.5 sway)) :cy (- 164 bounce) :r 50 :fill "#806a62")
       (list :circle :cx (+ 120 sway) :cy (- 116 bounce) :r 56 :fill "#997f70")
       (list :circle :cx (+ 120 sway) :cy (- 139 bounce) :r 23 :fill "#d7bca8")
@@ -52,6 +53,20 @@
       (list :circle :cx (+ 120 sway) :cy (- 135 bounce) :r 4 :fill "#4a3733")
       (list :line :x1 (+ 120 sway) :y1 (- 138 bounce) :x2 (+ 120 sway) :y2 (- 144 bounce) :stroke "#4a3733" :line-width 2.0))))
 
+(defvar my/bear-egaf-motion-timer nil "主页可见时的散步计时器。")
+(defun my/bear-egaf-motion-tick ()
+  (if (and (my/bear-egaf-live-p) (get-buffer-window my/bear-buffer-name t))
+      (unless (my/bear-rhythm-playing-p) (ignore-errors (egaf-refresh my/bear-egaf-app)))
+    (when (timerp my/bear-egaf-motion-timer) (cancel-timer my/bear-egaf-motion-timer))
+    (setq my/bear-egaf-motion-timer nil)))
+(defun my/bear-egaf-walkway (width)
+  "在主页保留的活动区域中让小熊往返。"
+  (let* ((size 58.0) (available (max 0.0 (- width size 30.0)))
+         (x (if (my/bear-rhythm-playing-p) (/ available 2.0)
+              (* available (/ (+ 1.0 (sin (* 0.36 (float-time)))) 2.0)))))
+    (egaf-zstack :width 'fill :height 58.0 :align 'start :justify 'start
+      (egaf-box :width size :height size :position 'absolute :left x :top 0.0
+        (my/bear-egaf-bear size)))))
 (defun my/bear-egaf-music ()
   "播放音乐时显示柔和的动态均衡器。"
   (when (my/bear-rhythm-playing-p)
@@ -115,21 +130,21 @@
   "根据 VALUES 生成 COLOR 的小型趋势图。"
   (let* ((valid (cl-remove-if-not #'numberp values))
          (maximum (if valid (max 1.0 (apply #'max valid)) 1.0))
-         (n (length values))
-         (points (cl-loop for value in values for i from 0
+         (n (length valid))
+         (points (cl-loop for value in valid for i from 0
                           collect (list (if (> n 1) (* 240.0 (/ (float i) (1- n))) 0.0)
                                         (- 36.0 (* 30.0 (/ (float (or value 0)) maximum)))))))
     (if (< (length valid) 2)
         (egaf-text "正在收集数据…" :size 11.0 :color "#777c8e")
-      (egaf-vector :width 'fill :height 44.0 :view-box '(240 44)
+      (egaf-vector :width 'fill :height 34.0 :view-box '(240 44)
         '(:line :x1 0 :y1 39 :x2 240 :y2 39 :stroke "#343847" :line-width 1.0)
         (list :polyline :points points :stroke color :line-width 2.0)))))
 
 (defun my/bear-egaf-section-tab (tab label caption color)
   "构造工作台 TAB、LABEL、CAPTION 和强调色 COLOR。"
   (let ((active (eq my/bear-workbench-tab tab)))
-    (egaf-vstack :height 69.0 :padding '(10 13) :gap 5.0
-                 :bg (if active "#303047" "#20222c")
+    (egaf-vstack :height 58.0 :padding '(9 13) :gap 4.0
+                 :bg (if active "#302d47" "#1b1e29")
                  :border (if active color "#343847") :border-width 1.0 :radius 12.0
                  :hover (list :bg "#2a2d3b")
                  :on-click (lambda (_event) (my/bear-egaf-select-tab tab))
@@ -170,11 +185,11 @@
 
 (defun my/bear-egaf-monitor-item (label value values color)
   "绘制带 LABEL、VALUE、VALUES 和 COLOR 的监控趋势。"
-  (egaf-vstack :height 100.0 :padding '(10 12) :gap 5.0
-               :bg "#232632" :border "#383b4b" :border-width 1.0 :radius 10.0
+  (egaf-vstack :height 82.0 :padding '(10 12) :gap 4.0
+               :bg "#20232e" :border "#303747" :border-width 1.0 :radius 10.0
     (egaf-hstack :width 'fill :justify 'between
       (egaf-text label :size 11.0 :color "#aaa8b8")
-      (egaf-text value :size 13.0 :weight 'bold :color color))
+      (egaf-text value :size 13.0 :weight 'bold :color color :ellipsis t))
     (my/bear-egaf-sparkline values color)))
 
 (defun my/bear-egaf-workbench-body (width)
@@ -191,17 +206,32 @@
              (mapcar #'my/bear-egaf-recent-row files)
            (egaf-text "暂无最近文件，打开文件后会显示在这里。" :size 12.0 :color "#aaa8b8")))))
     ('monitor
-     (let ((samples (reverse my/bear-egaf-samples)))
+     (let* ((data (and (boundp 'my/mo-status-data) my/mo-status-data))
+            (samples (and (boundp 'my/mo-status-samples) (reverse my/mo-status-samples)))
+            (values (lambda (key) (mapcar (lambda (sample) (alist-get key sample)) samples)))
+            (fmt (lambda (key suffix) (let ((v (and data (my/mo--metric data key))))
+                                        (if (numberp v) (format "%.1f%s" v suffix) "--"))))
+            (proc (and data (car (alist-get 'top_processes data))))
+            (read-rate (and data (my/mo--metric data 'disk-read)))
+            (write-rate (and data (my/mo--metric data 'disk-write))))
        (egaf-vstack :width 'fill :gap 10.0
          (egaf-hstack :width 'fill :justify 'between :align 'center
-           (egaf-text "近期系统趋势" :size 15.0 :weight 'bold :color "#eeeaf2")
+           (egaf-vstack :gap 3.0
+             (egaf-text "系统趋势" :size 16.0 :weight 'bold :color "#eeeaf2")
+             (egaf-text "CPU、内存、磁盘与网络 · 最近采样" :size 10.0 :color "#9595a8"))
            (egaf-button "详细监控" :variant 'ghost :size 'xs
                         :on-click (lambda (_event) (call-interactively #'egaf-monitor))))
-         (egaf-grid :width 'fill :cols (if (< width 600) 1 3) :gap 8.0
-           (my/bear-egaf-monitor-item "CPU" (my/bear-live-value 'cpu) (mapcar #'car samples) "#c4a6ee")
-           (my/bear-egaf-monitor-item "下载" (my/bear-live-value 'download) (mapcar #'cadr samples) "#83c8bb")
-           (my/bear-egaf-monitor-item "上传" (my/bear-live-value 'upload) (mapcar #'caddr samples) "#8fbbe9"))
-         (egaf-text "显示最近采样，网络图按各自峰值缩放。" :size 10.0 :color "#9390a4"))))
+         (egaf-grid :width 'fill :cols (if (< width 600) 1 (if (< width 900) 2 3)) :gap 8.0
+           (my/bear-egaf-monitor-item "CPU 使用率" (funcall fmt 'cpu "%") (funcall values 'cpu) "#c4a6ee")
+           (my/bear-egaf-monitor-item "内存使用率" (funcall fmt 'memory "%") (funcall values 'memory) "#83c8bb")
+           (my/bear-egaf-monitor-item "系统磁盘使用率" (funcall fmt 'disk "%") (funcall values 'disk) "#e6bd86")
+           (my/bear-egaf-monitor-item "电池电量" (funcall fmt 'battery "%") (funcall values 'battery) "#e6bd86")
+           (my/bear-egaf-monitor-item "系统负载 · 1分钟" (funcall fmt 'load "") (funcall values 'load) "#b7a9e5")
+           (my/bear-egaf-monitor-item "占用最高进程" (if (and proc (numberp (alist-get 'cpu proc))) (format "%s %.1f%%" (or (alist-get 'name proc) "进程") (alist-get 'cpu proc)) "--") (funcall values 'process) "#d2a8dc")
+           (my/bear-egaf-monitor-item "磁盘读写 MB/s" (if (and (numberp read-rate) (numberp write-rate)) (format "%.1f / %.1f" read-rate write-rate) "--") (mapcar (lambda (sample) (let ((r (alist-get 'disk-read sample)) (w (alist-get 'disk-write sample))) (and (numberp r) (numberp w) (+ r w)))) samples) "#e6bd86")
+           (my/bear-egaf-monitor-item "网络下载 MB/s" (funcall fmt 'down "") (funcall values 'down) "#83c8bb")
+           (my/bear-egaf-monitor-item "网络上传 MB/s" (funcall fmt 'up "") (funcall values 'up) "#8fbbe9"))
+         (egaf-text "来源：mo status；显示最近采样，各图按自身峰值缩放。" :size 10.0 :color "#9390a4"))))
     ('help
      (egaf-vstack :width 'fill :gap 12.0
        (egaf-hstack :width 'fill :justify 'between :align 'center
@@ -219,21 +249,21 @@
   "生成 WIDTH 下的四入口单面板工作台。"
   (egaf-vstack :width 'fill :gap 10.0
     (egaf-hstack :width 'fill :justify 'between :align 'center
-      (egaf-text "快捷工作台" :size 16.0 :weight 'bold :color "#eeeaf2")
+      (egaf-text "工作台" :size 17.0 :weight 'bold :color "#eeeaf2")
       (egaf-text "选择一项查看" :size 10.0 :color "#9693a7"))
     (egaf-grid :width 'fill :cols (if (< width 650) 2 4) :gap 8.0
       (my/bear-egaf-section-tab 'search "搜索与启动" "应用 · 文件 · 命令" "#c4a6ee")
       (my/bear-egaf-section-tab 'recent "最近文件" "继续上次工作" "#83c8bb")
-      (my/bear-egaf-section-tab 'monitor "系统监控" "CPU · 网络趋势" "#8fbbe9")
+      (my/bear-egaf-section-tab 'monitor "系统监控" "九项实时状态" "#8fbbe9")
       (my/bear-egaf-section-tab 'help "快捷键帮助" "中文手册与常用键" "#e6bd86"))
     (egaf-vstack :width 'fill :padding '(16 17) :gap 9.0
-                 :bg "#1c1e28" :border "#343747" :border-width 1.0 :radius 14.0
+                 :bg "#191c25" :border "#303747" :border-width 1.0 :radius 15.0
       (my/bear-egaf-workbench-body width))))
 
 (defun my/bear-egaf-render (_app _style width height)
   "按 WIDTH 和 HEIGHT 生成自适应 EGAF 首页。"
   (let* ((wide (>= width 760))
-         (card-width (max 260.0 (min 1500.0 (- width 64.0))))
+         (card-width (max 260.0 (min 1280.0 (- width 64.0))))
          (compact (< height 600))
          (bear-size (if compact 145.0 188.0))
          (fish-size (if compact 145.0 182.0))
@@ -248,31 +278,30 @@
                       (list "系统负载 · 1分钟" load "#b7a9e5")
                       (list "网络下载 ↓" (my/bear-live-value 'download) "#83c8bb")
                       (list "网络上传 ↑" (my/bear-live-value 'upload) "#8fbbe9"))))
-    (egaf-box :width 'fill :height 'fill :bg "#14151a" :align 'center :justify 'center
+    (egaf-box :width 'fill :height 'fill :bg "#111319" :align 'center :justify 'center
       (egaf-scroll :width card-width :height (max 80.0 (- height 24.0)) :show-scrollbar nil
         (egaf-vstack :width 'fill :padding '(16 4) :gap (if compact 10.0 16.0)
           (egaf-hstack :width 'fill :justify 'between :align 'center
             (egaf-vstack :gap 4.0
-              (egaf-text "BEAR  /  HOME" :size 11.0 :weight 'bold :color "#c4a6ee")
-              (egaf-text "你的专注空间" :size 15.0 :weight 'bold :color "#eeeaf2"))
+              (egaf-text "BEAR HOME   /   专注工作台" :size 11.0 :weight 'bold :color "#c4a6ee")
+              (egaf-text "你好，今天也从容一点。" :size 20.0 :weight 'bold :color "#eeeaf2"))
             (egaf-vstack :align 'end :gap 2.0
               (egaf-text (format-time-string "%H:%M") :size (if compact 30.0 38.0) :color "#f3e8df")
               (egaf-text (my/bear-date-string) :size 11.0 :color "#a9a1b6")))
+          (my/bear-egaf-walkway card-width)
           (if wide
               (egaf-hstack :width 'fill :gap 16.0 :align 'start
                 (egaf-vstack :width (min 340.0 (* card-width 0.28)) :padding '(12 10) :gap 4.0 :align 'center
-                             :bg "#1c1d26" :border "#343446" :border-width 1.0 :radius 18.0
-                  (my/bear-egaf-bear bear-size)
+                             :bg "#1b1c26" :border "#303747" :border-width 1.0 :radius 18.0
                   (my/bear-egaf-music)
                   (my/bear-egaf-muyu fish-size))
                 (egaf-vstack :flex 1.0 :gap 10.0
                   (egaf-hstack :width 'fill :justify 'between :align 'center
-                    (egaf-text "系统概览" :size 16.0 :weight 'bold :color "#eeeaf2")
+                    (egaf-text "此刻的状态" :size 17.0 :weight 'bold :color "#eeeaf2")
                     (egaf-text "实时状态" :size 11.0 :color "#83c8bb"))
                   (apply #'egaf-grid :width 'fill :cols 3 :gap 9.0
                          (mapcar (lambda (item) (apply #'my/bear-egaf-card item)) items))))
             (egaf-vstack :width 'fill :gap 10.0 :align 'center
-              (my/bear-egaf-bear bear-size)
               (my/bear-egaf-music)
               (my/bear-egaf-muyu fish-size)
               (egaf-text "系统概览" :size 15.0 :weight 'bold :color "#eeeaf2")
@@ -323,6 +352,8 @@
               (unless (my/bear-egaf-live-p) (error "无法创建 GPU 画布"))
               (my/bear-refresh-system)
               (my/bear-live-start)
+              (unless (timerp my/bear-egaf-motion-timer)
+                (setq my/bear-egaf-motion-timer (run-with-timer 0 0.8 #'my/bear-egaf-motion-tick)))
               (egaf-refresh my/bear-egaf-app)
               (my/bear-egaf-sync))
           (error
@@ -397,6 +428,8 @@
 (unless (advice-member-p #'my/bear-egaf-animate-around 'my/bear-animate)
   (advice-add 'my/bear-animate :around #'my/bear-egaf-animate-around))
 (add-hook 'window-buffer-change-functions #'my/bear-egaf-sync)
+
+(require 'init-bear-study)
 
 (provide 'init-bear-egaf)
 ;;; init-bear-egaf.el ends here

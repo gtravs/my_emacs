@@ -247,11 +247,11 @@
   "只返回 CANDIDATES，不在地址栏显示网页记忆。"
   candidates)
 (defun my/egfx-filter-omnibar-candidates (result)
-  "隐藏历史和远程端口建议，保留书签、标签和搜索入口。"
+  "隐藏书签、历史和远程端口建议，只保留标签和搜索入口。"
   (let ((table (cdr result)))
     (cons (cl-remove-if (lambda (candidate)
                           (memq (plist-get (gethash candidate table) :kind)
-                                '(history remote-port)))
+                                '(bookmark history remote-port)))
                         (car result))
           table)))
 (defun my/egfx-no-url-input-history (original &rest args)
@@ -290,6 +290,8 @@
       (user-error "仍有浏览器标签未关闭，请检查提示后重试"))
     ;; 不将这些标签留在关闭标签恢复列表中。
     (setq egfx-browser--closed-tabs nil)
+    (when (fboundp 'my/browser-sidebar--teardown)
+      (my/browser-sidebar--teardown))
     (when (fboundp 'egfx-browser-server-disconnect)
       (egfx-browser-server-disconnect))
     (when (and (window-live-p window) (not (one-window-p t)))
@@ -313,6 +315,7 @@
 (use-package egaf-monitor
   :ensure t
   :commands (egaf-monitor))
+;; C-c b e：打开 EGFX 浏览器；OmniBar 不显示书签和历史，书签仍可从 B 或侧边栏访问。
 (global-set-key (kbd "C-c b e") #'egfx-browser-open)
 (global-set-key (kbd "C-c b m") #'egaf-monitor)
 
@@ -340,3 +343,34 @@
   (run-at-time 0 nil #'my/egfx-browser-keep-local-on-mesh))
 (with-eval-after-load 'egfx-mesh
   (run-at-time 0 nil #'my/egfx-browser-keep-local-on-mesh))
+
+;;; 当前网站分流
+(defvar my/egfx-site-routing-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [header-line mouse-1] #'my/egfx-site-routing-click)
+    (define-key map [mouse-1] #'my/egfx-site-routing-click)
+    map))
+(defun my/egfx-site-routing-header (header)
+  "在浏览器工具栏提供当前网站分流入口。"
+  (if (and (stringp header) egfx-browser--show-header-line)
+      (concat (propertize " ⇄ " 'face 'header-line-highlight
+                          'mouse-face 'highlight 'help-echo "设置当前网站直连或使用节点组"
+                          'local-map my/egfx-site-routing-map) header)
+    header))
+(defun my/egfx-site-routing-click (event)
+  (interactive "e")
+  (let ((window (posn-window (event-start event))))
+    (unless (window-live-p window) (user-error "无法确定浏览器窗口"))
+    (with-selected-window window (my/egfx-site-routing))))
+(defun my/egfx-site-routing ()
+  "从当前网页打开网站规则编辑。"
+  (interactive)
+  (unless (and (boundp 'egfx-browser--url) (stringp egfx-browser--url)) (user-error "当前没有网页"))
+  (let* ((url (url-generic-parse-url egfx-browser--url)) (host (url-host url)))
+    (unless (and (member (url-type url) '("http" "https")) (stringp host) (not (string-empty-p host)))
+      (user-error "请先打开 HTTP 或 HTTPS 网站"))
+    (unless (require 'init-proxy-control nil t) (user-error "Clash 代理控制不可用"))
+    (my/proxy-custom-edit host)))
+(with-eval-after-load 'egfx-browser-app
+  (unless (advice-member-p #'my/egfx-site-routing-header 'egfx-browser--header-line)
+    (advice-add 'egfx-browser--header-line :filter-return #'my/egfx-site-routing-header)))

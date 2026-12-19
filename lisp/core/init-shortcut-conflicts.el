@@ -1,0 +1,88 @@
+;;; init-shortcut-conflicts.el --- 快捷键冲突检查 -*- lexical-binding: t; -*-
+(require 'cl-lib)
+(require 'init-shortcut-priority)
+(defvar my/shortcut-conflict--seen (make-hash-table :test #'equal))
+(defvar my/shortcut-conflict--timer nil)
+(defvar my/shortcut-conflict--last nil)
+
+(defun my/shortcut-conflict--check ()
+  "检查当前缓冲区中自定义快捷键与实际活动绑定的冲突。"
+  (when (and my/protected-shortcuts-active (not (minibufferp)))
+    (my/protected-shortcuts-update)
+    (let ((keys (copy-sequence my/protected-shortcuts-keys))
+          (maps (let ((my/protected-shortcuts-active nil)) (current-active-maps t)))
+          (context (cdar my/protected-context-alist)) result)
+      (dolist (entry my/protected-explicit-bindings)
+        (cl-pushnew (key-description (car entry)) keys :test #'equal))
+      (dolist (entry my/protected-local-bindings)
+        (when (and (boundp (car entry)) (keymapp (symbol-value (car entry)))
+                   (cl-some (lambda (map) (my/protected--map-contains-p map (symbol-value (car entry))))
+                            maps))
+          (cl-pushnew (key-description (cdr entry)) keys :test #'equal)))
+      (dolist (name keys)
+        (condition-case nil
+            (let* ((key (kbd name))
+                   (explicit (cdr (assoc key my/protected-explicit-bindings)))
+                   (my/protected-shortcuts-active nil)
+                   (natural (key-binding key t))
+                   (candidate (and (keymapp context) (lookup-key context key)))
+                   (configured (and (commandp candidate) candidate))
+                   (fallback (or explicit (gethash name my/protected--captured) (global-key-binding key)))
+                   (expected (or configured
+                                 (and (commandp natural) (my/protected--custom-command-p natural) natural)
+                                 fallback)))
+              (when (and (commandp expected) (commandp natural)
+                         (not (eq expected natural)))
+                (push (list name expected natural) result)))
+          (error nil)))
+      (nreverse result))))
+
+(defun my/shortcut-conflict-report ()
+  "显示当前缓冲区的快捷键冲突。"
+  (interactive)
+  (let ((source (current-buffer)) (mode major-mode)
+        (active my/protected-shortcuts-active)
+        (items (my/shortcut-conflict--check)))
+    (with-help-window "*快捷键冲突*"
+      (princ (format "快捷键冲突检查\n\n来源：%s  ·  模式：%s\n\n" (buffer-name source) mode))
+      (cond ((not active) (princ "此界面保留自身输入，暂不检查自定义快捷键优先层。\n"))
+            ((null items) (princ "当前未发现与已登记自定义快捷键冲突的活动绑定。\n"))
+            (t (princ "以下按键存在多个绑定；自定义优先层通常会保留首列命令。\n临时交互、终端原始输入和输入法可能采用自己的绑定。\n\n")
+               (dolist (item items)
+                 (princ (format "%s\n  自定义：%s\n  其他绑定：%s\n\n" (nth 0 item) (nth 1 item) (nth 2 item))))))
+      (princ "提示：在原界面使用 C-h k 并按下快捷键，可查看实际执行的命令。\n"))))
+
+(defun my/shortcut-conflict--idle-check ()
+  (setq my/shortcut-conflict--timer nil)
+  (unless (or (active-minibuffer-window) (minibufferp))
+    (with-current-buffer (window-buffer (selected-window))
+     (let* ((items (my/shortcut-conflict--check)) (new 0))
+      (setq my/shortcut-conflict--last items)
+      (dolist (item items)
+        (let ((id (list major-mode (nth 0 item) (nth 1 item) (nth 2 item))))
+          (unless (gethash id my/shortcut-conflict--seen)
+            (puthash id t my/shortcut-conflict--seen)
+            (cl-incf new))))
+      (when (> new 0)
+        (message "快捷键：发现 %d 个可能冲突；M-x my/shortcut-conflict-report 查看当前界面" new))))))
+
+(defun my/shortcut-conflict--schedule (&rest _)
+  "合并插件加载和模式切换产生的检查请求。"
+  (when (timerp my/shortcut-conflict--timer) (cancel-timer my/shortcut-conflict--timer))
+  (setq my/shortcut-conflict--timer
+        (run-with-idle-timer 2 nil #'my/shortcut-conflict--idle-check)))
+
+(defun my/shortcut-conflict-enable ()
+  "空闲时检查当前界面的已登记自定义快捷键。"
+  (interactive)
+  (add-hook 'after-change-major-mode-hook #'my/shortcut-conflict--schedule t)
+  (add-hook 'after-load-functions #'my/shortcut-conflict--schedule t))
+(defun my/shortcut-conflict-disable ()
+  "停止自动检查；仍可手动查看当前界面。"
+  (interactive)
+  (remove-hook 'after-change-major-mode-hook #'my/shortcut-conflict--schedule)
+  (remove-hook 'after-load-functions #'my/shortcut-conflict--schedule)
+  (when (timerp my/shortcut-conflict--timer) (cancel-timer my/shortcut-conflict--timer))
+  (setq my/shortcut-conflict--timer nil))
+(provide 'init-shortcut-conflicts)
+;;; init-shortcut-conflicts.el ends here
