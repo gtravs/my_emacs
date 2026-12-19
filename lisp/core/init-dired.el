@@ -419,18 +419,13 @@ KEEP-OLD-TAB 非空时保留原文件在标签栏（C-o 用），否则让它让
 (global-set-key (kbd "C-c d r") #'my/dired-toggle-project-follow)
 
 (defun my/dired-close-paired-windows ()
-  "关闭当前关联的代码和目录分屏；有其他窗口时不影响它们。
-当前文件在其他窗口显示时只收起分屏，否则遵守 `kill-buffer' 的保存确认。
-若没有关联分屏，返回 nil 让调用者执行默认关闭操作。"
+  "保存并关闭关联代码窗口的文件标签，再收起代码与目录分屏。
+其他窗口中显示的文件缓冲区保留；保存失败时不收起分屏。"
   (let ((pair (my/dired-paired-windows (selected-window))))
     (when pair
       (let* ((editor (car pair))
-             (dirs (cdr pair))
-             (buffer (window-buffer editor))
-             (shared (seq-some (lambda (w) (not (eq w editor)))
-                               (get-buffer-window-list buffer nil t))))
-        ;; 先完成可能的保存确认；用户取消时不修改任何窗口。
-        (when (or shared (kill-buffer buffer))
+             (dirs (cdr pair)))
+        (when (my/close-window-file-tabs editor)
           (dolist (window dirs)
             (when (window-live-p window) (delete-window window)))
           (when (window-live-p editor)

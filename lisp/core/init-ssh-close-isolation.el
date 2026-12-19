@@ -43,7 +43,8 @@
            (remote (my/ssh-close-remote-buffer-p buffer)))
       (cond
        ((and sidebar (eq window sidebar))
-        (message "远程侧栏属于工作台，请在右侧关闭当前缓冲区"))
+        (if (fboundp 'my/ssh-group-close) (my/ssh-group-close)
+          (message "远程侧栏属于工作台，请使用工作台关闭命令")))
        ((and sidebar remote (eq window my/ssh-workspace-window))
         (if (member (buffer-name buffer) (list my/ssh-workspace-web-buffer my/ssh-workspace-transfers-buffer))
             (my/ssh-workspace-web)
@@ -59,8 +60,8 @@
                          (my/ssh-workspace-schedule-graphics))
                 (with-selected-window window (my/ssh-workspace-web)))))))
        (t
-        ;; A stale sidebar beside a normal buffer must not survive a normal close.
-        (when (and sidebar (not remote)) (delete-window sidebar))
+        ;; A normal window can coexist with the workspace; closing it must
+        ;; not detach the workspace sidebar from its content.
         (prog1 (apply original args)
           (when (and (window-live-p window)
                      (my/ssh-close-remote-buffer-p (window-buffer window)))

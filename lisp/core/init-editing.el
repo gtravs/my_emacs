@@ -19,6 +19,7 @@
 (require 'cua-rect)
 (require 'scroll-bar)
 (require 'seq)
+(require 'cl-lib)
 
 (repeat-mode 1)                     ; 连续按 C-c ^ ^ ^ 时不必反复按修饰键
 (setq confirm-kill-emacs #'yes-or-no-p) ; 退出前确认，防误触
@@ -214,22 +215,63 @@
   (interactive)
   (kill-buffer (current-buffer)))
 
+(defun my/window-file-tabs (window)
+  "返回 WINDOW 文件标签栏中的活动文件缓冲区。"
+  (when (window-live-p window)
+    (with-selected-window window
+      (let ((tabs (and (bound-and-true-p tab-line-mode)
+                       (functionp tab-line-tabs-function)
+                       (condition-case nil (funcall tab-line-tabs-function) (error nil)))))
+        (delete-dups
+         (seq-filter (lambda (buffer) (and (buffer-live-p buffer) (buffer-file-name buffer)))
+                     (cons (window-buffer window) tabs)))))))
+
+(defun my/file-tab-used-by-other-window-p (buffer window)
+  "判断 BUFFER 是否显示在其他窗口，或属于其他窗口的文件标签。"
+  (or (seq-some (lambda (other) (not (eq other window)))
+                (get-buffer-window-list buffer nil t))
+      (seq-some
+       (lambda (frame)
+         (seq-some (lambda (other)
+                     (and (not (eq other window))
+                          (memq buffer (my/window-file-tabs other))))
+                   (window-list frame 'nomini)))
+       (frame-list))))
+
+(defun my/close-window-file-tabs (window)
+  "保存 WINDOW 中的文件标签，关闭未在其他窗口显示的缓冲区。
+保存或关闭被取消时返回 nil；其他窗口仍在使用的缓冲区保留。"
+  (let ((buffers (seq-remove
+                  (lambda (buffer) (my/file-tab-used-by-other-window-p buffer window))
+                  (my/window-file-tabs window))))
+    ;; 其他分屏正在使用的文件不保存、不关闭；先保存本组其余文件。
+    (dolist (buffer buffers)
+      (with-current-buffer buffer
+        (when (buffer-modified-p) (save-buffer))))
+    (cl-every
+     (lambda (buffer)
+       (or (not (buffer-live-p buffer))
+           (my/file-tab-used-by-other-window-p buffer window)
+           (kill-buffer buffer)))
+     buffers)))
+
 (defun my/kill-buffer-hard ()
-  "关闭当前缓冲区、其关联进程及当前分屏；保留 Emacs 的确认提示。"
+  "保存并关闭当前窗口的文件标签和分屏；其他窗口使用的文件保留。"
   (interactive)
   (unless (and (fboundp 'my/dired-close-paired-windows)
                (my/dired-close-paired-windows))
-    (let ((buffer (current-buffer))
-          (window (selected-window))
-          (process (get-buffer-process (current-buffer))))
-      (when (kill-buffer buffer)
+    (let* ((buffer (current-buffer))
+           (window (selected-window))
+           (files (and (buffer-file-name buffer) (my/window-file-tabs window)))
+           (process (and (null files) (get-buffer-process buffer))))
+      (when (if files (my/close-window-file-tabs window) (kill-buffer buffer))
         (when (and process (process-live-p process))
           (delete-process process))
         (when (and (window-live-p window) (not (one-window-p t)))
           (delete-window window))))))
 
 ;; C-q：关闭当前缓冲区，保留当前窗口。
-;; C-S-q：关闭缓冲区和关联进程；C-c q 保留给不能区分组合键的终端。
+;; C-S-q：保存并关闭当前窗口的文件标签；C-c q 兼容终端。
 (global-set-key (kbd "C-q") #'my-ultimate-kill-buffer-and-window)
 (global-set-key (kbd "C-S-q") #'my/kill-buffer-hard)
 (global-set-key (kbd "C-c q") #'my/kill-buffer-hard)

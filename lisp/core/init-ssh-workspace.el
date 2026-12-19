@@ -1,6 +1,7 @@
 ;;; init-ssh-workspace.el --- 远程工作区 -*- lexical-binding: t; -*-
 (require 'cl-lib)
 (require 'button)
+(require 'face-remap)
 (require 'init-ssh-dashboard)
 
 (defvar my/ssh-workspace-sidebar-buffer "*远程导航*")
@@ -376,6 +377,7 @@
     (insert "远程 Web 服务\n\n" (or my/ssh-workspace-host "请选择服务器") "\n\n")
     (insert (or (gethash my/ssh-workspace-host my/ssh-workspace-service-status) "选择服务器以查看服务") "\n\n")
     (insert "g 刷新  ·  p 手动输入端口  ·  c 连接 Mesh\n")
+    (insert "w Web · t 终端 · e 会话 · f 文件 · u 上传 · d 下载\n")
     (goto-char (point-min))))
 
 (defvar my/ssh-workspace-web-mode-map
@@ -482,6 +484,8 @@
               (egaf-button "连接 Mesh" :variant 'ghost :size 'xs :on-click (lambda (_e) (my/ssh-workspace-connect-mesh)))
               (egaf-button "重新连接" :variant 'ghost :size 'xs :on-click (lambda (_e) (my/ssh-workspace-reconnect-mesh)))
               (egaf-button "刷新" :variant 'ghost :size 'xs :on-click (lambda (_e) (my/ssh-workspace-refresh-services)))))
+          (egaf-text "w Web  ·  t 终端  ·  e 会话  ·  f 文件  ·  u 上传  ·  d 下载"
+                     :size 10.0 :color "#9693a7" :ellipsis t)
           (egaf-text status :size 12.0 :color "#aaa8b8" :ellipsis t)
           (when ports
             (apply #'egaf-vstack :width 'fill :gap 7.0
@@ -719,6 +723,16 @@
     (define-key map (kbd "u") #'my/ssh-workspace-upload)
     (define-key map (kbd "d") #'my/ssh-workspace-download) map))
 (define-derived-mode my/ssh-transfer-mode special-mode "远程传输" (display-line-numbers-mode -1))
+
+(defun my/ssh-workspace-install-content-keys ()
+  "让远程 Web 和传输面板使用与侧栏一致的操作键。"
+  (dolist (map (list my/ssh-workspace-web-mode-map my/ssh-transfer-mode-map))
+    (dolist (pair '(("w" . my/ssh-workspace-web) ("t" . my/ssh-workspace-terminal)
+                    ("e" . my/ssh-workspace-select-session) ("f" . my/ssh-workspace-files)
+                    ("u" . my/ssh-workspace-upload) ("d" . my/ssh-workspace-download)))
+      (define-key map (kbd (car pair)) (cdr pair)))))
+(my/ssh-workspace-install-content-keys)
+
 (defun my/ssh-workspace-show-transfers ()
   (interactive)
   (setq my/ssh-workspace-pane 'transfers)
@@ -741,6 +755,8 @@
             (egaf-hstack :gap 6.0
               (egaf-button "上传文件" :variant 'ghost :size 'xs :on-click (lambda (_e) (my/ssh-workspace-upload)))
               (egaf-button "下载文件" :variant 'ghost :size 'xs :on-click (lambda (_e) (my/ssh-workspace-download)))))
+          (egaf-text "w Web  ·  t 终端  ·  e 会话  ·  f 文件  ·  u 上传  ·  d 下载"
+                     :size 10.0 :color "#9693a7" :ellipsis t)
           (egaf-text "已有目标可选择覆盖或重命名；后台传输需 SSH 密钥或 ssh-agent" :size 11.0 :color "#aaa8b8")
           (if (null my/ssh-transfer-jobs)
               (egaf-text "还没有传输任务" :size 12.0 :color "#9693a7")
@@ -802,6 +818,34 @@
   (interactive)
   (let ((window (get-buffer-window my/ssh-workspace-sidebar-buffer t)))
     (when (window-live-p window) (delete-window window))))
+
+(defvar-local my/ssh-sidebar-mode-line-remap nil)
+(defvar-local my/ssh-sidebar-mode-line-state nil)
+(defun my/ssh-workspace-sync-sidebar-mode-line (&optional frame)
+  "Match the sidebar's mode-line face to the adjacent content window."
+  (let* ((frame (or frame (selected-frame)))
+         (sidebar (and (frame-live-p frame)
+                       (get-buffer-window my/ssh-workspace-sidebar-buffer frame))))
+    (when (window-live-p sidebar)
+      (let* ((edges (window-edges sidebar))
+             (neighbor (window-at (nth 2 edges) (max (nth 1 edges) (- (nth 3 edges) 2)) frame))
+             (selected (frame-selected-window frame))
+             (state (cond ((eq selected sidebar) 'sidebar-selected)
+                          ((eq selected neighbor) 'neighbor-selected)
+                          (t 'inactive))))
+        (with-current-buffer (window-buffer sidebar)
+          (unless (eq state my/ssh-sidebar-mode-line-state)
+            (when my/ssh-sidebar-mode-line-remap
+              (face-remap-remove-relative my/ssh-sidebar-mode-line-remap))
+            (setq my/ssh-sidebar-mode-line-state state
+                  my/ssh-sidebar-mode-line-remap
+                  (pcase state
+                    ('sidebar-selected (face-remap-add-relative 'mode-line 'mode-line-inactive))
+                    ('neighbor-selected (face-remap-add-relative 'mode-line-inactive 'mode-line))
+                    (_ nil)))
+            (force-mode-line-update)))))))
+(add-hook 'window-selection-change-functions #'my/ssh-workspace-sync-sidebar-mode-line)
+(add-hook 'window-size-change-functions #'my/ssh-workspace-sync-sidebar-mode-line)
 (defvar my/ssh-workspace-sidebar-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map special-mode-map)
@@ -814,7 +858,8 @@
                     ("d" . my/ssh-workspace-download) ("q" . my/ssh-workspace-close-sidebar)))
       (define-key map (kbd (car pair)) (cdr pair))) map))
 (define-derived-mode my/ssh-workspace-sidebar-mode special-mode "远程导航"
-  (setq-local truncate-lines t) (display-line-numbers-mode -1))
+  (setq-local truncate-lines t mode-line-format '("  远程工作台"))
+  (display-line-numbers-mode -1))
 
 (defun my/ssh-workspace ()
   "Open a host sidebar next to the current content window."
@@ -828,6 +873,7 @@
       (unless (derived-mode-p 'my/ssh-workspace-sidebar-mode) (my/ssh-workspace-sidebar-mode))
       (let ((inhibit-read-only t)) (erase-buffer) (insert "远程工作台\n\na 添加  s 选择\nw Web  t 终端  f 文件\nu 上传  d 下载  q 关闭\n")))
     (display-buffer-in-side-window sidebar '((side . left) (slot . 0) (window-width . 34)))
+    (my/ssh-workspace-sync-sidebar-mode-line)
     (my/ssh-workspace-web)
     (my/ssh-workspace-schedule-graphics)))
 
